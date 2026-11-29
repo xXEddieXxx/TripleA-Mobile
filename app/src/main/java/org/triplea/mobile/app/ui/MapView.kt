@@ -59,8 +59,8 @@ import org.triplea.mobile.app.render.ImageCache
 
 private const val TILE_SIZE = 256
 
-/** What the user tapped on the map: the territory under the finger and, if any, the unit stack. */
-class MapTap(val territory: String?, val stack: UnitStack?)
+/** What the user tapped on the map: the territory under the finger, the unit stack if any, and the map point. */
+class MapTap(val territory: String?, val stack: UnitStack?, val x: Float = 0f, val y: Float = 0f)
 
 /**
  * Pan/zoom state of the map, kept outside the composable so it survives recomposition and
@@ -270,7 +270,7 @@ fun MapView(
                 } else underFinger
             }
         }
-        return MapTap(territory, stack)
+        return MapTap(territory, stack, p.x, p.y)
     }
 
     Canvas(

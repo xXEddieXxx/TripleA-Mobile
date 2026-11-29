@@ -718,6 +718,24 @@ fun GameScreen(onQuit: () -> kotlin.Unit, onOpenForum: (GameThread) -> kotlin.Un
         }
     }
 
+    /**
+     * A map can draw a territory's units away from it, in an inset box (Moscow on Oil and Snow, at
+     * the map's top edge): the units the player can move are then not in the part that was tapped,
+     * so they seem gone and cannot be picked there (#9).
+     */
+    fun unitsDrawnElsewhere(request: MoveRequest, territory: Territory, tap: MapTap): Boolean {
+        val stacks = snapshot?.byName?.get(territory.name)?.stacks.orEmpty()
+        if (stacks.isEmpty()) return false
+        val tapped = session.mapData.getPolygons(territory.name).orEmpty()
+            .firstOrNull { it.contains(tap.x.toDouble(), tap.y.toDouble()) } ?: return false
+        val movable = MoveHelper.movableUnits(session, request.player, territory).toHashSet()
+        val own = stacks.filter { s -> s.units.any { it in movable } }
+        // the icon's middle counts: its corner is often just outside a small territory's outline
+        val half = session.mapData.defaultUnitWidth * session.mapData.defaultUnitScale / 2.0
+        // a tap on one of those icons itself still picks a unit from it
+        return own.isNotEmpty() && tap.stack !in own && own.none { tapped.contains(it.x + half, it.y + half) }
+    }
+
     fun onTap(tap: MapTap) {
         // callbacks read the state itself: a plain val of the composition would be a stale capture
         if (replayIndex != null) {
@@ -749,6 +767,12 @@ fun GameScreen(onQuit: () -> kotlin.Unit, onOpenForum: (GameThread) -> kotlin.Un
                     // finger lands on the enemy units standing there
                     selectedTerritory = name
                     planMove(request, from, territory, moveUnits)
+                    return
+                }
+                // before the stack: in a small territory the finger lands on the other side's units
+                if ((moveUnits.isEmpty() || territory == from) && unitsDrawnElsewhere(request, territory, tap)) {
+                    selectedTerritory = name
+                    openUnitMenu(territory)
                     return
                 }
                 val stack = tap.stack
