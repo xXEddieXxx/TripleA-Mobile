@@ -38,12 +38,16 @@ public final class LocalGameSession {
   @Getter private final MapData mapData;
   private final AtomicBoolean started = new AtomicBoolean(false);
   private volatile Thread gameThread;
+  private final GameEventListener listener;
+  private volatile boolean stopping;
 
   private LocalGameSession(
       final GameData gameData,
       final ServerGame serverGame,
       final ResourceLoader resourceLoader,
-      final MapData mapData) {
+      final MapData mapData,
+      final GameEventListener listener) {
+    this.listener = listener;
     this.gameData = gameData;
     this.serverGame = serverGame;
     this.resourceLoader = resourceLoader;
@@ -117,7 +121,7 @@ public final class LocalGameSession {
 
     final ResourceLoader resourceLoader = game.getResourceLoader();
     final MapData mapData = new MapData(resourceLoader);
-    return new LocalGameSession(gameData, game, resourceLoader, mapData);
+    return new LocalGameSession(gameData, game, resourceLoader, mapData, listener);
   }
 
   /** Runs the game loop on a new daemon thread until the game is over or stopped. */
@@ -130,8 +134,20 @@ public final class LocalGameSession {
             () -> {
               try {
                 serverGame.startGame();
-              } catch (final RuntimeException e) {
+              } catch (final RuntimeException | Error e) {
+                // Error too: a stack overflow or lack of memory ends the loop just the same
                 log.error("Game loop terminated with an error", e);
+                // the game thread is gone: say so, or the game just looks frozen (issue #9)
+                if (!stopping) {
+                  Throwable cause = e;
+                  while (cause.getCause() != null) {
+                    cause = cause.getCause();
+                  }
+                  listener.message(
+                      "Game stopped",
+                      "The game hit an engine error and cannot go on. Load an earlier save.\n\n"
+                          + cause);
+                }
               }
             },
             "triplea-game");
@@ -197,10 +213,16 @@ public final class LocalGameSession {
     return gameThread;
   }
 
+  /** The game is about to be stopped: an error of the game loop is not reported from now on. */
+  public void markStopping() {
+    stopping = true;
+  }
+
   /** Stops the game; blocks the calling thread only briefly. */
   public void stop() {
     // interrupt first: an AI in the middle of its turn or a delegate waiting for the UI returns
     // at once, and stopping the game afterwards does not have to wait for it
+    stopping = true;
     final Thread thread = gameThread;
     if (thread != null) {
       thread.interrupt();

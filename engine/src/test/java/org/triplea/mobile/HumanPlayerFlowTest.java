@@ -104,6 +104,43 @@ class HumanPlayerFlowTest {
     assertThat(human.turnSummary).isNotBlank().contains(humanNation);
   }
 
+  /** An engine error ends the game loop: the listener is told, so the app does not just look frozen. */
+  @Test
+  void engineErrorInTheGameLoopIsReported() throws InterruptedException {
+    final Path xml = MobileEngine.listInstalledGames().get(0).getXmlPath();
+    final GameData gameData = MobileEngine.parseGame(xml).orElseThrow();
+    final String humanNation = gameData.getPlayerList().getPlayers().get(0).getName();
+    final ScriptedHuman failing =
+        new ScriptedHuman() {
+          @Override
+          public Optional<IntegerMap<ProductionRule>> getPurchase(
+              final GamePlayer player, final boolean bid, final boolean keepCurrentPurchase) {
+            throw new IllegalStateException("boom");
+          }
+        };
+    final java.util.concurrent.ArrayBlockingQueue<String> reported =
+        new java.util.concurrent.ArrayBlockingQueue<>(1);
+    final LocalGameSession session =
+        LocalGameSession.create(
+            gameData,
+            Map.of(humanNation, PlayerKind.HUMAN),
+            failing,
+            new GameEventListener() {
+              @Override
+              public void message(final String title, final String message) {
+                if (title.equals("Game stopped")) {
+                  reported.offer(message);
+                }
+              }
+            });
+    session.start();
+    try {
+      assertThat(reported.poll(30, java.util.concurrent.TimeUnit.SECONDS)).contains("boom");
+    } finally {
+      session.stop();
+    }
+  }
+
   /**
    * A forum player asks the opponent and saves while the engine waits for their answer: the save
    * is made, and loading it goes on at that same question, as the app's "Ask opponent" relies on.

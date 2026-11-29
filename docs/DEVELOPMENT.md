@@ -309,6 +309,11 @@ political relationships. It also lets the player move own units freely, without 
   chooser), so ending combat move and the battle list first ask to turn edit mode off (a lone
   battle is fought without the list, `fightBattleIfOnlyOne`). Casualty questions still asked in
   edit mode (AA fire, a hotseat defender) accept any losses from none up to every listed unit.
+  Without that guard a battle against an AI never ends: on maps with "Transport Casualties
+  Restricted" the engine asks the AI for 0 casualties and stops at its 10,000 round error.
+- If the game loop ends with an engine error, `LocalGameSession` reports it through
+  `GameEventListener.message` ("Game stopped"), so the app shows a dialog instead of a game that
+  looks frozen.
 - Play by Forum: as on desktop, edits are written to the history as "EDIT: ..." and so to the
   posted turn summary; the turn review shows a note when the summary has such lines. Unlike
   desktop, `GameController.waitForEndTurn` turns edit mode off before the turn summary, so the

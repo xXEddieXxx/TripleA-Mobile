@@ -306,6 +306,8 @@ object GameController : HumanPlayerUiAdapter(), GameEventListener {
         SoundPlayer.stopAll()
         val current = session ?: return
         session = null
+        // before the cancel: what the game loop throws from here on is the quit, not an engine error
+        current.markStopping()
         _pending.value?.cancel()
         _pending.value = null
         // stopping waits for the game thread; that must never happen on the UI thread
