@@ -220,6 +220,65 @@ class HumanPlayerFlowTest {
     assertThat(human.turnSummary).contains("EDIT: Adding units owned by");
   }
 
+  /**
+   * A victory asks whether to play on, like desktop's "Continue Game?"; stopping reports the game
+   * as ended instead of leaving the game thread parked unseen (issue #27).
+   */
+  @Test
+  void victoryAsksToContinueAndStoppingEndsTheGame() {
+    final Path xml = MobileEngine.listInstalledGames().get(0).getXmlPath();
+    final GameData gameData = MobileEngine.parseGame(xml).orElseThrow();
+    final ScriptedHuman human =
+        new ScriptedHuman() {
+          @Override
+          public Optional<MoveDescription> getMove(
+              final GamePlayer player, final boolean nonCombat, final String stepName) {
+            if (movePhases++ == 0) {
+              // the enemy capital is the second victory city: Total Victory at the end of the round
+              final IEditDelegate edit = session.getRemoteDelegate("edit", IEditDelegate.class);
+              edit.setEditMode(true);
+              final Territory capital =
+                  player.getData().getMap().getTerritoryOrThrow("blue capitol");
+              // its defenders would take it straight back in the Italian turn
+              edit.removeUnits(capital, List.copyOf(capital.getUnits()));
+              refused = edit.changeTerritoryOwner(capital, player);
+            }
+            return Optional.empty();
+          }
+        };
+    final List<String> asked = new ArrayList<>();
+    final String[] ended = new String[1];
+    final LocalGameSession session =
+        LocalGameSession.create(
+            gameData,
+            Map.of("Russians", PlayerKind.HUMAN, "Italians", PlayerKind.AI_NONE),
+            human,
+            new GameEventListener() {
+              @Override
+              public boolean continueAfterVictory(final String status, final String title) {
+                asked.add(title);
+                return false;
+              }
+
+              @Override
+              public void gameEnded(final String message) {
+                ended[0] = message;
+              }
+            });
+    human.session = session;
+
+    session.setUpForSteps();
+    // a stopped game parks the next step for good: stop asking for steps once it has ended
+    for (int steps = 0; ended[0] == null && steps < 400; steps++) {
+      session.runNextStep();
+    }
+    session.stop();
+
+    assertThat(human.refused).as("edit refused").isNull();
+    assertThat(asked).singleElement().asString().contains("Victory");
+    assertThat(ended[0]).isNotBlank();
+  }
+
   private static String historyText(final GameData gameData) {
     final StringBuilder text = new StringBuilder();
     try (GameData.Unlocker ignored = gameData.acquireReadLock()) {

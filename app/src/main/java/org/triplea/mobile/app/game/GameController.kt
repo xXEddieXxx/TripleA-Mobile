@@ -831,11 +831,14 @@ object GameController : HumanPlayerUiAdapter(), GameEventListener {
             .toList()
     }
 
+    // the Continue question below already showed the victory text (the engine's own victory
+    // message skips this device) and the engine played its sound: only the Menu button is left
     override fun gameEnded(message: String) {
-        session?.resourceLoader?.let { SoundPlayer.play(SoundPath.CLIP_GAME_WON, null, it) }
         _gameOver.value = message
-        _messages.tryEmit(UiMessage("Game over", message))
     }
+
+    override fun continueAfterVictory(status: String, title: String): Boolean =
+        ask(ConfirmRequest("Continue game? ($title)", stripHtml(status) + "\n\nDo you want to continue?"))
 
     override fun gameStepChanged(stepName: String, displayName: String, player: GamePlayer?, round: Int) {
         val previous = _status.value

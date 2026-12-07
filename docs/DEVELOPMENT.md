@@ -32,6 +32,9 @@ Notable changes compared to the desktop engine:
 - `MapData.getTerritoryAt` takes a filter for the current game's territory names: a map folder
   shared by several games (world_at_war) has polygons of other games on top of this game's ones,
   which otherwise swallow the tap ("Lower Burma" over "Burma").
+- `InstalledMap.findContentRoot` prefers the closest folder with a `polygons.txt` that also has
+  `baseTiles`: the cybertank repo ships a stray copy of its text files above the real `map/`
+  folder, and desktop's closest-only rule finds no unit images there.
 - `AbstractAi.movePause` / `combatStepPause` skip the pause while a hidden nation (map
   `isHidden`) plays its own step; desktop pauses for them too, which held 11_rings' helper
   nation `none` for about two minutes before the first human turn.
@@ -338,6 +341,14 @@ political relationships. It also lets the player move own units freely, without 
 - A relief layer whose tiles are byte-identical copies of the base tiles (argomidweight) is not
   drawn (`ImageCache.reliefCopiesBase`, a few diagonal tiles compared): drawn above the owner
   colours as desktop does, the opaque copy would paint every territory white.
+- A map with `map.mapBlends=true` gets its relief drawn with `map.mapBlendAlpha` and the
+  `map.mapBlendMode` that Android's `BlendMode` knows (OVERLAY, MULTIPLY, SCREEN, ...; others draw
+  with plain alpha) above the owner colours (`MapView`, `reliefPaint`). Desktop blends only when
+  "Show Map Blends" is on, and mixes relief and base tile, so Broken Earth's opaque relief hides
+  the owner colours there.
+- A victory asks "Continue game?" as on desktop (`GameEventListener.continueAfterVictory`, from
+  `MobileLaunchAction.promptGameStop`); stopping leaves the game thread parked as the engine does
+  and only shows the Menu button (`gameEnded`).
 - Unit texts from a map's `tooltips.properties` (`Dialogs.kt`, `mapUnitText`) are shown as plain
   text without HTML or images. Unlike desktop, a replacing `tooltip.unit.<type>` text does not
   hide the abilities read from the rules: both are shown, each under a heading naming its source.

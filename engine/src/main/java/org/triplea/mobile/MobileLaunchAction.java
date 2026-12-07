@@ -93,6 +93,12 @@ public class MobileLaunchAction implements LaunchAction {
   @Override
   public boolean promptGameStop(
       final String status, final String title, @Nullable final Path mapLocation) {
+    // asked like desktop's HeadedLaunchAction; once stopped the game thread parks for good, so
+    // the app must hear it here or it looks frozen (issue #27)
+    if (listener.continueAfterVictory(status, title)) {
+      return false;
+    }
+    listener.gameEnded(status);
     return true;
   }
 
