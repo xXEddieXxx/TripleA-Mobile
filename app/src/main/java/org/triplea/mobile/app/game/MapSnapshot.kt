@@ -125,9 +125,20 @@ class HistoryBlock(val round: Int, val title: String, val player: String, val ev
 /** The relationship between two nations, e.g. Germans - Russians: War. */
 class RelationshipLine(val player1: String, val player2: String, val type: String, val war: Boolean, val allied: Boolean)
 
+/**
+ * The nation's stock of every resource the map shows it, as desktop's resource bar does
+ * ("30 PUs  ·  12 Fuel"): victory points and resources meant for other nations are left out.
+ * Call under the game data read lock.
+ */
+fun resourceSummary(player: GamePlayer, data: GameData): String =
+    data.resourceList.resources
+        .filter { it.name != Constants.VPS && it.isDisplayedFor(player) }
+        .joinToString("  ·  ") { "${player.resources.getQuantity(it)} ${it.name}" }
+
 /** One row of the statistics table: the desktop client's "Stats" tab. */
 class PlayerStats(
     val name: String,
+    /** [resourceSummary] on maps with more than PUs (oil, fuel, ...), else empty: the PUs column says it all. */
     val resources: String,
     val pus: Int,
     val production: Int,
@@ -220,8 +231,14 @@ class MapSnapshot(
     }
 
     companion object {
-        private val pathCache = HashMap<String, List<Path>>()
-        private val boundsCache = HashMap<String, android.graphics.RectF>()
+        // Outlines per map object, dropped with it (weak keys). Thread-safe: the live build and the
+        // history view build run on background threads and can overlap.
+        private val outlineCache = java.util.Collections.synchronizedMap(
+            java.util.WeakHashMap<
+                MapData,
+                java.util.concurrent.ConcurrentMap<String, Pair<List<Path>, android.graphics.RectF>>,
+                >(),
+        )
 
         /**
          * Builds a snapshot under the game data read lock. [gameData] defaults to the live game; a
@@ -238,6 +255,7 @@ class MapSnapshot(
             var hasVictoryCities = false
             val drawNames = mapData.drawTerritoryNames()
             val useEffectMarkers = runCatching { mapData.useTerritoryEffectMarkers() }.getOrDefault(false)
+            val outlines = outlineCache.computeIfAbsent(mapData) { java.util.concurrent.ConcurrentHashMap() }
             gameData.acquireReadLock().use {
                 battleSites = runCatching {
                     val tracker = gameData.battleDelegate.battleTracker
@@ -245,12 +263,16 @@ class MapSnapshot(
                 }.getOrDefault(emptySet())
                 for (territory in gameData.map.territories) {
                     val name = territory.name
-                    val polygons = mapData.getPolygons(name) ?: continue
-                    val key = "${mapData.hashCode()}:$name"
-                    val paths = pathCache.getOrPut(key) { polygons.map { toPath(it) } }
-                    val bounds = boundsCache.getOrPut(key) {
-                        val b = mapData.getBoundingRect(name)
-                        android.graphics.RectF(
+                    // a polygons.txt entry without a polygon gives an empty list: nothing to draw
+                    val polygons = mapData.getPolygons(name)?.takeIf { it.isNotEmpty() } ?: continue
+                    val (paths, bounds) = outlines.getOrPut(name) {
+                        // a polygon without points has bounds 0,0 and would stretch the box to the origin
+                        val real = polygons.filter { it.npoints > 0 }.ifEmpty { polygons }
+                        // not mapData.getBoundingRect: for a territory on the wrap seam it moves the right
+                        // part to negative x, where the paths are not, so that part was culled (#8)
+                        val b = real.first().bounds
+                        real.drop(1).forEach { b.add(it.bounds) }
+                        polygons.map { toPath(it) } to android.graphics.RectF(
                             b.x.toFloat(),
                             b.y.toFloat(),
                             (b.x + b.width).toFloat(),
@@ -650,7 +672,14 @@ class MapSnapshot(
                 val units = unitsByOwner[player.name] ?: emptyList<Unit>()
                 PlayerStats(
                     name = player.name,
-                    resources = player.resources.toString(),
+                    // only where this nation sees more than PUs: the PUs column says the rest
+                    resources = runCatching {
+                        if (gameData.resourceList.resources.count { it.name != Constants.VPS && it.isDisplayedFor(player) } > 1) {
+                            resourceSummary(player, gameData)
+                        } else {
+                            ""
+                        }
+                    }.getOrDefault(""),
                     pus = runCatching { player.resources.getQuantity("PUs") }.getOrDefault(0),
                     production = production[player.name] ?: 0,
                     territories = territoryCount[player.name] ?: 0,

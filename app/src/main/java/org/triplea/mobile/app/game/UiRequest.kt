@@ -55,6 +55,24 @@ class BattleRequest(val player: GamePlayer, val battles: BattleListing) :
 
 class EndTurnRequest(val player: GamePlayer) : UiRequest<Boolean>()
 
+/** The dice server failed to roll; true retries, false ends the session without rolling locally. */
+class DiceFailedRequest(val message: String) : UiRequest<Boolean>()
+
+/**
+ * The end of a forum game's turn: completed with "keep playing" (the next nation is also the
+ * player's); Send posts and quits the session instead, which cancels the request.
+ */
+class ForumTurnRequest(
+    val player: GamePlayer,
+    val round: Int,
+    val summary: String,
+    val thread: org.triplea.mobile.forum.NodeBbClient.GameThread,
+    /** Every nation the summary covers: those played since the game was opened ("Keep playing"). */
+    val nations: List<String> = listOf(player.name),
+    /** The nation that plays next when it is an ally of [player]: often the same person keeps playing. */
+    val nextAlly: String? = null,
+) : UiRequest<kotlin.Unit>()
+
 class ConfirmRequest(
     val title: String,
     val question: String,
@@ -88,6 +106,11 @@ class CasualtyRequest(
     val hit: GamePlayer,
     val defaults: CasualtyList,
     val allowMultipleHitsPerUnit: Boolean,
+    /**
+     * Asked in edit mode: the engine passes every hit with no defaults and takes any answer, so
+     * (like the desktop chooser) any losses from none up to every listed unit can be confirmed.
+     */
+    val editMode: Boolean = false,
 ) : UiRequest<CasualtyDetails>()
 
 /** The politics phase: pick one of the valid political actions, or none to end the phase. */

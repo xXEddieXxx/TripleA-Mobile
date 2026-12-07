@@ -2,6 +2,7 @@ package org.triplea.mobile.app.ui
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -271,11 +272,19 @@ private fun NationBadge(images: ImageCache?, nation: String) {
     }
 }
 
-/** Every relation of the game as the desktop politics panel's matrix. */
+/**
+ * Every relation of the game as the desktop politics panel's matrix. With [onCellTap] the cells of
+ * two different nations can be tapped (the edit mode politics tool); [marked] cells get an outline.
+ */
 @Composable
-internal fun DiplomacyView(relationships: List<RelationshipLine>, images: ImageCache?) {
+internal fun DiplomacyView(
+    relationships: List<RelationshipLine>,
+    images: ImageCache?,
+    onCellTap: ((String, String) -> kotlin.Unit)? = null,
+    marked: Set<Pair<String, String>> = emptySet(),
+) {
     val nations = remember(relationships) { (relationships.map { it.player1 } + relationships.map { it.player2 }).distinct() }
-    RelationMatrix(relationships, nations, images)
+    RelationMatrix(relationships, nations, images, onCellTap, marked)
 }
 
 /**
@@ -283,7 +292,13 @@ internal fun DiplomacyView(relationships: List<RelationshipLine>, images: ImageC
  * name column stays in place while the cells scroll sideways, so every row keeps its nation.
  */
 @Composable
-private fun RelationMatrix(relationships: List<RelationshipLine>, nations: List<String>, images: ImageCache?) {
+private fun RelationMatrix(
+    relationships: List<RelationshipLine>,
+    nations: List<String>,
+    images: ImageCache?,
+    onCellTap: ((String, String) -> kotlin.Unit)?,
+    marked: Set<Pair<String, String>>,
+) {
     val byPair = remember(relationships) {
         relationships.flatMap { listOf((it.player1 to it.player2) to it, (it.player2 to it.player1) to it) }.toMap()
     }
@@ -302,10 +317,13 @@ private fun RelationMatrix(relationships: List<RelationshipLine>, nations: List<
                     Row {
                         nations.forEach { column ->
                             val line = byPair[row to column]
-                            Box(
-                                Modifier.size(MATRIX_CELL).padding(1.dp).background(line?.let { relationCellColor(it) } ?: Color.Transparent, MaterialTheme.shapes.extraSmall),
-                                contentAlignment = Alignment.Center,
-                            ) {
+                            var cell = Modifier.size(MATRIX_CELL).padding(1.dp)
+                            if (row to column in marked || column to row in marked) {
+                                cell = cell.border(2.dp, MaterialTheme.colorScheme.onSurface, MaterialTheme.shapes.extraSmall)
+                            }
+                            cell = cell.background(line?.let { relationCellColor(it) } ?: Color.Transparent, MaterialTheme.shapes.extraSmall)
+                            if (onCellTap != null && line != null) cell = cell.clickable { onCellTap(row, column) }
+                            Box(cell, contentAlignment = Alignment.Center) {
                                 Text(line?.let { codes[it.type] } ?: "–", style = MaterialTheme.typography.labelSmall, color = line?.let { relationCellText(it) } ?: Color.Unspecified)
                             }
                         }
@@ -510,6 +528,24 @@ internal fun StatsTable(stats: List<PlayerStats>, showVictoryCities: Boolean, cu
             Cell(row.units.toString(), bold)
             Cell(row.tuv.toString(), bold)
             if (showVictoryCities) Cell(row.victoryCities.toString(), bold)
+        }
+    }
+    // every nation's stock on maps with more than PUs (oil, fuel, ...): too many for columns
+    val stocks = stats.filter { !it.alliance && it.resources.isNotBlank() }
+    if (stocks.isNotEmpty()) {
+        Text(
+            "Resources",
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.padding(top = 12.dp, bottom = 2.dp),
+        )
+        HorizontalDivider()
+        stocks.forEach { row ->
+            val bold = row.name == currentPlayer
+            Column(Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
+                Text(row.name, style = cell, fontWeight = if (bold) FontWeight.Bold else null)
+                Text(row.resources, style = MaterialTheme.typography.bodySmall, fontWeight = if (bold) FontWeight.Bold else null)
+            }
         }
     }
     // the technologies each nation has researched, as the desktop's tech panel shows them
@@ -793,7 +829,7 @@ internal fun PlayerHeader(
     playerColor: androidx.compose.ui.graphics.Color?,
     separator: String,
     large: Boolean = false,
-    /** Only flag, nation and round; step and resources live elsewhere on the phone layout. */
+    /** Flag and nation, then round and resources sharing one line; the step lives elsewhere on the phone layout. */
     compact: Boolean = false,
     onFlagTap: (() -> kotlin.Unit)? = null,
     /** Beside the round in the compact header: the turn's clock ([TurnTimer]). */
@@ -830,7 +866,16 @@ internal fun PlayerHeader(
             if (compact) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (status.round > 0) {
-                        Text("Round ${status.round}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        // the resources ride along, as on desktop's resource bar; the Turn tab has them in full
+                        Text(
+                            listOf("Round ${status.round}", resourceLine).filter { it.isNotBlank() }.joinToString(separator),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = androidx.compose.material3.LocalContentColor.current.copy(alpha = 0.75f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            // shrinks first, so the online turn clock stays visible
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
                     }
                     timer?.invoke()
                 }
@@ -840,11 +885,15 @@ internal fun PlayerHeader(
                     Spacer(Modifier.width(4.dp))
                 }
                 Text(
-                    listOf(status.stepDisplayName, resourceLine).filter { it.isNotBlank() }.joinToString(separator),
+                    status.stepDisplayName,
                     style = if (large) MaterialTheme.typography.bodySmall else MaterialTheme.typography.labelMedium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+            }
+            // a line of its own that may wrap: maps with oil, fuel, ... list several resources
+            if (!compact && resourceLine.isNotBlank()) {
+                Text(resourceLine, style = if (large) MaterialTheme.typography.bodySmall else MaterialTheme.typography.labelMedium)
             }
         }
     }

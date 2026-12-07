@@ -62,17 +62,37 @@ import org.triplea.mobile.app.ui.LeaderboardScreen
 import org.triplea.mobile.app.ui.ProfileScreen
 import org.triplea.mobile.app.ui.SettingsScreen
 import org.triplea.mobile.app.ui.SetupScreen
+import org.triplea.mobile.app.forum.DiceRegistrationScreen
+import org.triplea.mobile.app.forum.ForumAccount
+import org.triplea.mobile.app.forum.ForumGamesScreen
+import org.triplea.mobile.forum.Forum
+import org.triplea.mobile.app.forum.ForumLoginScreen
+import org.triplea.mobile.app.forum.ForumSaves
+import org.triplea.mobile.app.forum.ForumThreadScreen
+import org.triplea.mobile.app.forum.ForumTurnJob
+import org.triplea.mobile.forum.NodeBbClient
 
 /** Holds navigation arguments that are awkward to encode into a route string. */
 object NavArgs {
     @Volatile
     var saveFile: Path? = null
 
+    /** The forum thread the thread screen shows, and that a save opened from it belongs to. */
+    @Volatile
+    var forumThread: NodeBbClient.GameThread? = null
+
+    /** The setup screen starts a new play-by-forum game. */
+    @Volatile
+    var newForumGame: Boolean = false
+
     /** A save game handed to the app by another app (a chat, a mail); the load screen imports it. */
     val pendingImport = MutableStateFlow<Uri?>(null)
 
     /** An online game to open (a tapped notification, the battle banner); the Online screen opens it once logged in. */
     val pendingGame = MutableStateFlow<String?>(null)
+
+    /** The forum thread a tapped "your turn" notification opens. */
+    val pendingThread = MutableStateFlow<NodeBbClient.GameThread?>(null)
 }
 
 class MainActivity : ComponentActivity() {
@@ -96,15 +116,12 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
-        takeIntent(intent)
-    }
-
-    // the only activity, and rotation does not recreate it: stopped means the app is not seen
+    // the only activity, and rotation does not recreate it: started and stopped mean the app is seen or not
     override fun onStart() {
         super.onStart()
         Social.foreground()
+        // the app came to the front: look for forum turns at once instead of at the next periodic check
+        ForumTurnJob.checkNow(this)
     }
 
     override fun onStop() {
@@ -112,7 +129,25 @@ class MainActivity : ComponentActivity() {
         Social.background()
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        takeIntent(intent)
+    }
+
     private fun takeIntent(intent: Intent?) {
+        if (intent?.action == ForumTurnJob.ACTION_OPEN_THREAD) {
+            val topic = intent.getIntExtra(ForumTurnJob.EXTRA_TOPIC, 0)
+            val forum = Forum.entries.firstOrNull { it.name == intent.getStringExtra(ForumTurnJob.EXTRA_FORUM) } ?: Forum.TRIPLEA
+            if (topic > 0) {
+                NavArgs.pendingThread.value = NodeBbClient.GameThread.of(
+                    forum,
+                    topic,
+                    intent.getStringExtra(ForumTurnJob.EXTRA_SLUG).orEmpty(),
+                    intent.getStringExtra(ForumTurnJob.EXTRA_TITLE).orEmpty(),
+                )
+            }
+            return
+        }
         val uri: Uri? = when (intent?.action) {
             Intent.ACTION_VIEW -> intent.data
             // shared "to" the app: the file travels as a stream extra, not as the data URI
@@ -165,18 +200,41 @@ private fun AppNavigation() {
     LaunchedEffect(pendingImport) {
         if (pendingImport != null) navController.navigate("load") { launchSingleTop = true }
     }
+    val pendingThread by NavArgs.pendingThread.collectAsState()
+    LaunchedEffect(pendingThread) {
+        val thread = pendingThread ?: return@LaunchedEffect
+        // not into a running game: its forum turn would be lost; the notification just brings the app up
+        val route = navController.currentDestination?.route
+        if (route != "game") {
+            NavArgs.forumThread = thread
+            navController.navigate("forum/thread")
+        } else if (GameController.watching) {
+            // a save only looked at has nothing to lose: it goes, with the thread it came from, so Back leads home
+            NavArgs.forumThread = thread
+            navController.navigate("forum/thread") { popUpTo("home") }
+            GameController.quit()
+        }
+        NavArgs.pendingThread.value = null
+    }
     val pendingGame by NavArgs.pendingGame.collectAsState()
     val currentRoute = navController.currentBackStackEntryAsState().value?.destination?.route
     // a running local game is never quit silently: the player confirms first (see the dialog below)
     val gameOver by GameController.gameOver.collectAsState()
-    // a replay, a finished game and an online game never ask
-    val localRunning = currentRoute == "game" && GameController.session is LocalSession && gameOver == null
+    // a replay, a finished game, an online game and a forum save only looked at never ask. session and watching are
+    // plain fields, not Compose state: right here because a session starts before the game route is shown
+    val localRunning = currentRoute == "game" && GameController.session is LocalSession && !GameController.watching && gameOver == null
     LaunchedEffect(pendingGame, localRunning) {
         if (pendingGame == null || localRunning) return@LaunchedEffect
         // the online game already shown: nothing to open, no reconnect
         val shown = GameController.session
         if (currentRoute == "game" && shown is OnlineSession && shown.gameId == pendingGame) {
             NavArgs.pendingGame.value = null
+            return@LaunchedEffect
+        }
+        // a forum save only looked at goes as the Leave of the dialog below does: nothing to lose, nothing kept loaded
+        if (currentRoute == "game" && GameController.watching) {
+            navController.navigate("online") { popUpTo("home") }
+            GameController.quit()
             return@LaunchedEffect
         }
         // already on Online: OnlineScreen opens it; a singleTop navigate would replace (dispose) that screen mid-open
@@ -219,9 +277,12 @@ private fun AppRoutes(navController: NavHostController, modifier: Modifier) {
             HomeScreen(
                 onNewGame = {
                     NavArgs.saveFile = null
+                    NavArgs.forumThread = null
+                    NavArgs.newForumGame = false
                     navController.navigate("setup")
                 },
                 onLoadGames = { navController.navigate("load") },
+                onPlayByForum = { navController.navigate("forum") },
                 onMapBrowser = { navController.navigate("maps") },
                 onSettings = { navController.navigate("settings") },
                 onHowToPlay = { navController.navigate("howto") },
@@ -278,6 +339,60 @@ private fun AppRoutes(navController: NavHostController, modifier: Modifier) {
                 onOpenMaps = { navController.navigate("maps") },
             )
         }
+        composable("forum") {
+            ForumGamesScreen(
+                onSignIn = { navController.navigate("forum/login") },
+                onOpenThread = { thread ->
+                    NavArgs.forumThread = thread
+                    navController.navigate("forum/thread")
+                },
+                onNewGame = {
+                    NavArgs.saveFile = null
+                    NavArgs.forumThread = null
+                    NavArgs.newForumGame = true
+                    navController.navigate("setup")
+                },
+                onBack = { navController.popBackStack() },
+            )
+        }
+        composable("forum/thread") {
+            val thread = NavArgs.forumThread
+            if (thread == null) {
+                LaunchedEffect(Unit) { navController.popBackStack() }
+            } else {
+                ForumThreadScreen(
+                    thread = thread,
+                    onOpenSave = { save ->
+                        NavArgs.saveFile = save
+                        NavArgs.newForumGame = false
+                        navController.navigate("setup")
+                    },
+                    onWatch = { navController.navigate("game") },
+                    onSignIn = {
+                        // the login opens on the forum the thread is on
+                        ForumAccount.select(thread.forum())
+                        navController.navigate("forum/login")
+                    },
+                    onStartGame = {
+                        // the setup's game list and dice emails, the game then posting to this thread
+                        NavArgs.saveFile = null
+                        NavArgs.newForumGame = false
+                        navController.navigate("setup")
+                    },
+                    onBack = { navController.popBackStack() },
+                )
+            }
+        }
+        composable("dice/register") {
+            DiceRegistrationScreen(onBack = { navController.popBackStack() })
+        }
+        composable("forum/login") {
+            ForumLoginScreen(
+                forum = ForumAccount.selected.value,
+                onSignedIn = { navController.popBackStack() },
+                onBack = { navController.popBackStack() },
+            )
+        }
         composable("about") {
             AboutScreen(onBack = { navController.popBackStack() })
         }
@@ -289,6 +404,9 @@ private fun AppRoutes(navController: NavHostController, modifier: Modifier) {
                 onBack = { navController.popBackStack() },
                 onLoad = { save ->
                     NavArgs.saveFile = save
+                    // a save downloaded from a forum thread still posts to it
+                    NavArgs.forumThread = ForumSaves.threadFor(save)
+                    NavArgs.newForumGame = false
                     navController.navigate("setup")
                 },
             )
@@ -302,6 +420,9 @@ private fun AppRoutes(navController: NavHostController, modifier: Modifier) {
         composable("setup") {
             SetupScreen(
                 saveFile = NavArgs.saveFile,
+                forumThread = NavArgs.forumThread,
+                newForumGame = NavArgs.newForumGame,
+                onRegisterDiceEmail = { navController.navigate("dice/register") },
                 onGameStarted = {
                     navController.navigate("game") {
                         popUpTo("home") { inclusive = false }
@@ -314,12 +435,21 @@ private fun AppRoutes(navController: NavHostController, modifier: Modifier) {
             GameScreen(
                 onQuit = {
                     // a replay goes back to its profile, an online game to its list (only online games sit on top
-                    // of it); the screen calls this again once the session is gone, so act only while it is shown
+                    // of it). Only from the game itself: the screen calls this again once the session is gone, and a
+                    // forum game ended by a sent turn has already moved to its thread
                     val shown = navController.currentDestination?.route == "game"
                     val back = shown && (navController.popBackStack("profile/{username}", inclusive = false) || navController.popBackStack("online", inclusive = false))
                     if (shown && !back) navController.navigate("home") {
                         popUpTo("home") { inclusive = true }
                     }
+                },
+                onOpenForum = { thread ->
+                    NavArgs.forumThread = thread
+                    if (GameController.session == null) {
+                        // the turn is sent and the game over: home > forum > thread, so Back leads to the games
+                        navController.navigate("forum") { popUpTo("home") }
+                    }
+                    navController.navigate("forum/thread")
                 },
             )
         }

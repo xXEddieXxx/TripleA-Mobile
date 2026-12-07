@@ -18,6 +18,9 @@ import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -56,8 +59,8 @@ import org.triplea.mobile.app.render.ImageCache
 
 private const val TILE_SIZE = 256
 
-/** What the user tapped on the map: the territory under the finger and, if any, the unit stack. */
-class MapTap(val territory: String?, val stack: UnitStack?)
+/** What the user tapped on the map: the territory under the finger, the unit stack if any, and the map point. */
+class MapTap(val territory: String?, val stack: UnitStack?, val x: Float = 0f, val y: Float = 0f)
 
 /**
  * Pan/zoom state of the map, kept outside the composable so it survives recomposition and
@@ -226,7 +229,10 @@ fun MapView(
     largeTouchTargets: Boolean = false,
 ) {
     val imageVersion by images.version.collectAsState()
-    val hasRelief = remember(mapData) { mapData.hasRelief }
+    // a relief layer that only repeats the base map would hide the owner colours (argomidweight)
+    val hasRelief by produceState(false, mapData, images) {
+        value = mapData.hasRelief && withContext(Dispatchers.IO) { !images.reliefCopiesBase }
+    }
     val mapDimensions = remember(mapData) { mapData.mapDimensions }
     val unitWidth = remember(mapData, unitScale) {
         (mapData.defaultUnitWidth * mapData.defaultUnitScale).toFloat().coerceAtLeast(8f) * unitScale
@@ -264,7 +270,7 @@ fun MapView(
                 } else underFinger
             }
         }
-        return MapTap(territory, stack)
+        return MapTap(territory, stack, p.x, p.y)
     }
 
     Canvas(

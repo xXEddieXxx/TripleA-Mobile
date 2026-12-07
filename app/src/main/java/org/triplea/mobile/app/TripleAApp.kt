@@ -43,6 +43,7 @@ object AppServices {
         AppSettings.init(appContext)
         // online play (and its notifications) exists in debug builds only: release builds get no channels
         if (BuildConfig.DEBUG) Notifications.channels(appContext)
+        org.triplea.mobile.app.forum.ForumAccount.init(appContext)
     }
 
     /** Unpacks the bundled maps and engine images on first start. Safe to call repeatedly. */

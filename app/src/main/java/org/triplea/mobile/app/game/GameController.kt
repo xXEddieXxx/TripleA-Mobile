@@ -14,6 +14,7 @@ import games.strategy.triplea.Constants
 import games.strategy.triplea.Properties
 import games.strategy.triplea.attachments.PlayerAttachment
 import games.strategy.triplea.attachments.TerritoryAttachment
+import games.strategy.triplea.delegate.EditDelegate
 import games.strategy.triplea.delegate.GameStepPropertiesHelper
 import games.strategy.triplea.delegate.Matches
 import games.strategy.triplea.delegate.TechTracker
@@ -26,6 +27,7 @@ import games.strategy.triplea.attachments.PoliticalActionAttachment
 import games.strategy.triplea.attachments.UserActionAttachment
 import games.strategy.triplea.delegate.DiceRoll
 import games.strategy.triplea.delegate.remote.IPoliticsDelegate
+import games.strategy.triplea.delegate.remote.IEditDelegate
 import games.strategy.triplea.delegate.remote.IUserActionDelegate
 import games.strategy.triplea.delegate.Die
 import games.strategy.triplea.delegate.battle.IBattle
@@ -70,6 +72,15 @@ import org.triplea.mobile.app.Haptics
 import org.triplea.mobile.app.sound.SoundPlayer
 import org.triplea.sound.SoundPath
 import games.strategy.engine.data.GameStep
+import org.triplea.mobile.forum.Http
+import org.triplea.mobile.forum.MartiDice
+import org.triplea.mobile.forum.NodeBbClient
+import org.triplea.mobile.forum.PbfPost
+import org.triplea.mobile.forum.PbfProperties
+import org.triplea.mobile.forum.PbfTurn
+import org.triplea.mobile.app.forum.ForumSaves
+import games.strategy.triplea.delegate.remote.IAbstractForumPosterDelegate
+import games.strategy.triplea.ui.history.HistoryLog
 
 /** Round, step and active player as shown in the top bar. */
 data class GameStatus(
@@ -134,8 +145,26 @@ data class BattleState(
     }
 }
 
+/**
+ * The game as it stands, to post to its thread at any time: the nation on turn, round and turn so
+ * far; with a [question] (and its [screenshot]) when the opponent is asked to decide something.
+ */
+data class ManualForumPost(
+    val player: String,
+    val round: Int,
+    val summary: String,
+    val thread: NodeBbClient.GameThread,
+    val question: String = "",
+    val screenshot: Path? = null,
+) {
+    companion object {
+        /** Desktop's title for it, which the forum games list reads as a turn too. */
+        const val STEP_TITLE = "Manual Gamesave Post"
+    }
+}
+
 /** Non-blocking notifications for the user (errors, messages from the engine). */
-data class UiMessage(val title: String, val text: String, val isError: Boolean = false)
+data class UiMessage(val title: String, val text: String, val isError: Boolean = false, val images: List<Path> = emptyList())
 
 /** How a game ended: the server's or engine's sentence, the winning nations (empty for none), an abort, or a replay's end. */
 data class GameResult(val message: String, val winners: List<String>, val aborted: Boolean, val replay: Boolean = false)
@@ -218,21 +247,71 @@ object GameController : HumanPlayerUiAdapter(), GameEventListener {
     var startedFromSave: Boolean = false
         private set
 
-    /** Stops the running game and clears the per-game state; every start path calls it first. */
-    private fun resetForNewGame(fromSave: Boolean, humans: Collection<String>) {
+    /** The forum thread of a play-by-forum game, null for a local game. */
+    @Volatile
+    var forumThread: NodeBbClient.GameThread? = null
+        private set
+
+    /** The nations played since the forum game was opened; the posted summary covers them all. */
+    private val forumNations = LinkedHashSet<GamePlayer>()
+
+    /** A save shown without playing it: the game loop never runs, nothing is rolled or posted. */
+    @Volatile
+    var watching: Boolean = false
+        private set
+
+    /**
+     * Stops the running game and clears the per-game state; every start path calls it first. [forumThread]
+     * is the forum game's thread, [watching] a save shown without playing it.
+     */
+    private fun resetForNewGame(
+        fromSave: Boolean,
+        humans: Collection<String>,
+        forumThread: NodeBbClient.GameThread? = null,
+        watching: Boolean = false,
+    ) {
         quit()
+        this.watching = watching
         startedFromSave = fromSave
         humanPlayers.clear()
         humanPlayers += humans
+        this.forumThread = forumThread
+        forumNations.clear()
         _gameOver.value = null
         _battle.value = null
         _status.value = GameStatus()
         lastPhaseSoundPlayer = null
     }
 
-    fun startSession(data: GameData, kinds: Map<String, PlayerKind>, fromSave: Boolean = false): GameSession {
-        resetForNewGame(fromSave, kinds.filterValues { it == PlayerKind.HUMAN }.keys)
+    /** Opens a save to look at (map, history) without playing any nation. Call from a background thread. */
+    fun watchSave(data: GameData, forumThread: NodeBbClient.GameThread?): LocalGameSession {
+        resetForNewGame(fromSave = true, humans = emptyList(), forumThread = forumThread, watching = true)
+        // nobody plays: the loop is not started, so no nation is ever asked or run
+        val newSession = LocalGameSession.create(data, data.playerList.players.associate { it.name to PlayerKind.AI_NONE }, this, this)
+        newSession.addChangeListener { _dataVersion.value = _dataVersion.value + 1 }
+        session = LocalSession(newSession)
+        updateStatus(data)
+        return newSession
+    }
+
+    fun startSession(
+        data: GameData,
+        kinds: Map<String, PlayerKind>,
+        fromSave: Boolean = false,
+        forumThread: NodeBbClient.GameThread? = null,
+    ): GameSession {
+        resetForNewGame(fromSave, kinds.filterValues { it == PlayerKind.HUMAN }.keys, forumThread)
+        if (forumThread != null) {
+            // desktop's names and types, so a desktop opponent posts to the same thread
+            data.properties.set(PbfProperties.FORUM_NAME, forumThread.forum().posterName)
+            data.properties.set(PbfProperties.TOPIC_ID, forumThread.topicId())
+        }
         val newSession = LocalGameSession.create(data, kinds, this, this)
+        val email1 = data.properties.get(PbfProperties.DICE_EMAIL_1, "")
+        if (forumThread != null && email1.isNotBlank()) {
+            val email2 = data.properties.get(PbfProperties.DICE_EMAIL_2, "")
+            newSession.serverGame.setRandomSource(MartiDice(Http.real(true), email1, email2) { ask(DiceFailedRequest(it ?: "")) })
+        }
         newSession.addChangeListener { _dataVersion.value = _dataVersion.value + 1 }
         val wrapped = LocalSession(newSession)
         session = wrapped
@@ -343,9 +422,14 @@ object GameController : HumanPlayerUiAdapter(), GameEventListener {
         watchdogJob?.cancel()
         _aiThinkingSeconds.value = 0
         gameXmlPath = null
+        // no session, nothing watched: the screens read this field between a quit and the next start
+        watching = false
         SoundPlayer.stopAll()
         val current = session ?: return
         session = null
+        // before the cancel: what the game loop throws from here on is the quit, not an engine error
+        // (only a local game has a game loop on this device)
+        (current as? LocalSession)?.local?.markStopping()
         _pending.value?.cancel()
         _pending.value = null
         // online close() does not block and must bump the generation before a new session starts:
@@ -372,6 +456,23 @@ object GameController : HumanPlayerUiAdapter(), GameEventListener {
                 "map=${current.gameData.mapName}",
             ).joinToString(System.lineSeparator())
             java.nio.file.Files.write(infoFileFor(file), info.toByteArray(Charsets.UTF_8))
+        }
+    }
+
+    /** The load screen's sidecar for a save not written here (a forum download), read from its game data. */
+    fun writeSaveInfo(save: Path, data: GameData) {
+        runCatching {
+            val info = data.acquireReadLock().use {
+                val step = data.sequence.step
+                listOf(
+                    "round=${data.sequence.round}",
+                    "player=${step?.playerId?.name.orEmpty()}",
+                    "step=${step?.displayName ?: step?.name.orEmpty()}",
+                    "game=${data.gameName}",
+                    "map=${data.mapName}",
+                ).joinToString(System.lineSeparator())
+            }
+            java.nio.file.Files.write(infoFileFor(save), info.toByteArray(Charsets.UTF_8))
         }
     }
 
@@ -472,7 +573,103 @@ object GameController : HumanPlayerUiAdapter(), GameEventListener {
         ask(PlaceRequest(player, bid))
 
     override fun waitForEndTurn(player: GamePlayer) {
+        val thread = forumThread
+        val data = gameData
+        if (thread != null && data != null) {
+            // as desktop: no post for a step marked so, nor again for a turn already posted
+            val posted = (data.sequence.step.delegate as? IAbstractForumPosterDelegate)?.hasPostedTurnSummary == true
+            if (!posted && !GameStepPropertiesHelper.isSkipPosting(data)) {
+                // edit mode would travel in the save to the next player (desktop leaves it on): off
+                // before the summary, so "Turning off Edit Mode" is part of the posted turn
+                if (EditDelegate.getEditMode(data.properties)) {
+                    // a forum game is always a local one
+                    (session as? LocalSession)?.local?.getRemoteDelegate("edit", IEditDelegate::class.java)?.setEditMode(false)
+                }
+                // only nations played here: a loaded save starts at the opponent's posted end turn
+                forumNations += player
+                val (round, summary, nextAlly) = data.acquireReadLock().use {
+                    Triple(
+                        data.sequence.round,
+                        HistoryLog().apply { printFullTurn(data, false, forumNations) }.toString(),
+                        PbfTurn.nextAlly(data, player, data.sequence.stepIndex).map { it.name }.orElse(null),
+                    )
+                }
+                ask(ForumTurnRequest(player, round, summary, thread, forumNations.map { it.name }, nextAlly))
+                return
+            }
+        }
         ask(EndTurnRequest(player))
+    }
+
+    /**
+     * Marks the turn posted and saves it under desktop's name, as desktop does before it posts, so
+     * whoever loads the save goes on at once. Call from a background thread.
+     */
+    fun saveForumTurn(request: ForumTurnRequest): Path {
+        checkNotNull(gameData) { "No game running" }
+        val file = forumTurnFile(request)
+        markPosted(true)
+        try {
+            saveFresh(file)
+        } catch (e: Exception) {
+            markPosted(false)
+            throw e
+        }
+        ForumSaves.record(file, request.thread)
+        // a forum game keeps only its newest save; this turn replaces the older ones
+        ForumSaves.keepOnly(file, keepUnsent = false)
+        return file
+    }
+
+    /**
+     * Gives up sending for now: the turn's save is written again unmarked, so opening it later
+     * (load screen) shows the review again. Call from a background thread.
+     */
+    fun unsendForumTurn(request: ForumTurnRequest) {
+        markPosted(false)
+        saveGame(forumTurnFile(request))
+        ForumSaves.recordUnsent(forumTurnFile(request), request.thread)
+    }
+
+    /**
+     * The post desktop's "Post PBEM/PBF Gamesave" makes: the nation whose step it is (or the
+     * null player between turns), the round and the whole turn so far. Null outside a played forum game.
+     */
+    fun manualForumPost(): ManualForumPost? {
+        val thread = forumThread ?: return null
+        val data = gameData ?: return null
+        if (watching) return null
+        return data.acquireReadLock().use {
+            val player = data.sequence.step?.playerId ?: data.playerList.nullPlayer
+            val summary = HistoryLog().apply { printFullTurn(data, true, GameStepPropertiesHelper.getTurnSummaryPlayers(data)) }.toString()
+            ManualForumPost(player.name, data.sequence.round, summary, thread)
+        }
+    }
+
+    /** Saves the game as it stands under desktop's name, unmarked: the turn goes on. Call from a background thread. */
+    fun saveManualForumPost(post: ManualForumPost): Path {
+        val file = MobileEngine.getSaveGamesFolder().resolve(PbfPost.saveName(post.thread.topicId(), post.round, post.player))
+        saveFresh(file)
+        ForumSaves.record(file, post.thread)
+        ForumSaves.keepOnly(file, keepUnsent = false)
+        return file
+    }
+
+    /**
+     * Saves to the file or throws: the engine only logs a save it could not make (the game busy for
+     * 12 s), and an older file of the name would then be posted as if it were this one.
+     */
+    private fun saveFresh(file: Path) {
+        java.nio.file.Files.deleteIfExists(file)
+        saveGame(file)
+        check(java.nio.file.Files.exists(file)) { "The game could not be saved just now; try again." }
+    }
+
+    private fun forumTurnFile(request: ForumTurnRequest): Path = MobileEngine.getSaveGamesFolder()
+        .resolve(PbfPost.saveName(request.thread.topicId(), request.round, request.player.name))
+
+    private fun markPosted(posted: Boolean) {
+        (gameData?.sequence?.step?.delegate as? IAbstractForumPosterDelegate)?.setHasPostedTurnSummary(posted)
     }
 
     override fun notifyError(error: String) {
@@ -480,9 +677,7 @@ object GameController : HumanPlayerUiAdapter(), GameEventListener {
         _messages.tryEmit(UiMessage("Error", error, isError = true))
     }
 
-    override fun notifyMessage(message: String, title: String) {
-        _messages.tryEmit(UiMessage(stripHtml(title), stripHtml(message)))
-    }
+    override fun notifyMessage(message: String, title: String) = message(title, message)
 
     override fun confirm(title: String, question: String): Boolean =
         ask(ConfirmRequest(title, question))
@@ -525,6 +720,7 @@ object GameController : HumanPlayerUiAdapter(), GameEventListener {
                 hit,
                 defaultCasualties,
                 allowMultipleHitsPerUnit,
+                EditDelegate.getEditMode(hit.data.properties),
             )
         )
     }
@@ -738,7 +934,35 @@ object GameController : HumanPlayerUiAdapter(), GameEventListener {
     // ---- GameEventListener ---------------------------------------------------------------------
 
     override fun message(title: String, message: String) {
-        _messages.tryEmit(UiMessage(stripHtml(title), stripHtml(message)))
+        val text = stripHtml(message)
+        val images = mapImages(message)
+        // a message of only web or missing pictures would open an empty dialog
+        if (text.isBlank() && images.isEmpty() && imgSrc.containsMatchIn(message)) return
+        _messages.tryEmit(UiMessage(stripHtml(title), text, images = images))
+    }
+
+    /** Like desktop TripleADisplay: only for a nation a person plays on this device, and for none of [butNotThesePlayers]. */
+    override fun messageToPlayers(
+        playersToSendTo: Collection<GamePlayer>?,
+        butNotThesePlayers: Collection<GamePlayer>?,
+        title: String,
+        message: String,
+    ) {
+        if (butNotThesePlayers.orEmpty().any(::isHuman) || playersToSendTo.orEmpty().none(::isHuman)) return
+        message(title, message)
+    }
+
+    private val imgSrc = Regex("""<img[^>]*src\s*=\s*(?:"([^"]+)"|'([^']+)')""", RegexOption.IGNORE_CASE)
+
+    /** The map pictures of a message's `<img>` tags, found in the map's doc/images like desktop LocalizeHtml; web links are left out. */
+    private fun mapImages(html: String): List<Path> {
+        val loader = session?.resourceLoader ?: return emptyList()
+        return imgSrc.findAll(html)
+            .map { it.groupValues[1].ifEmpty { it.groupValues[2] } }
+            // web/data links (any scheme) and nothing outside the map folder
+            .filterNot { ':' in it || it.startsWith("/") || it.split('/', '\\').contains("..") }
+            .mapNotNull { loader.optionalResource("doc/images/$it").orElse(null) }
+            .toList()
     }
 
     override fun gameEnded(message: String) = gameOver(GameResult(message, emptyList(), aborted = false))
@@ -865,12 +1089,10 @@ object GameController : HumanPlayerUiAdapter(), GameEventListener {
         val values = (0 until dice.size()).map { dice.getDie(it).value + 1 }
         val hitFlags = (0 until dice.size()).map { dice.getDie(it).type == Die.DieType.HIT }
         val hits = dice.hits
-        // the engine keeps the dice per strength ("rolled at"), which places them at the units on screen
-        val byStrength = HashMap<Int, List<Pair<Int, Boolean>>>()
-        for (strength in 0..12) {
-            val rolls = runCatching { dice.getRolls(strength) }.getOrNull().orEmpty()
-            if (rolls.isNotEmpty()) byStrength[strength] = rolls.map { (it.value + 1) to (it.type == Die.DieType.HIT) }
-        }
+        // the engine keeps the dice per strength ("rolled at"), which places them at the units on screen;
+        // any strength, as maps with more than 12 dice sides roll at higher ones
+        val byStrength = (0 until dice.size()).map { dice.getDie(it) }.filter { it.rolledAt >= 0 }
+            .groupBy({ it.rolledAt }, { (it.value + 1) to (it.type == Die.DieType.HIT) })
         val side = when {
             stepName.startsWith(current.attacker) -> current.attacker
             stepName.startsWith(current.defender) -> current.defender

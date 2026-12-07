@@ -33,6 +33,18 @@ android {
         }
     }
 
+    // The dev workflow writes its stored key to dev.keystore: AGP ignores ~/.android/debug.keystore
+    // on the runner and made a new key per build, so no dev build installed over the one before.
+    val devKeystore = rootProject.file("dev.keystore")
+    if (devKeystore.exists()) {
+        signingConfigs.getByName("debug") {
+            storeFile = devKeystore
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
+    }
+
     buildTypes {
         release {
             // R8 shrinks the AndroidX / Kotlin side; the engine is kept whole because it relies on
@@ -83,6 +95,8 @@ android {
             )
         }
     }
+    // plain JVM tests of app logic that needs no Android (./gradlew :app:testDebugUnitTest)
+    testOptions.unitTests.all { it.useJUnitPlatform() }
 }
 
 dependencies {
@@ -116,4 +130,8 @@ dependencies {
     debugImplementation(libs.compose.ui.tooling)
     // push for online play, which only debug builds have; release builds stay free of Firebase and its permissions
     debugImplementation(libs.firebase.messaging)
+
+    testImplementation(libs.junit.jupiter)
+    testImplementation(libs.org.json)
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }

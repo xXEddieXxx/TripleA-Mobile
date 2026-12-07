@@ -22,6 +22,7 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -119,6 +120,7 @@ import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -174,6 +176,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -186,16 +191,29 @@ import org.triplea.mobile.app.online.OnlineSession
 import org.triplea.mobile.app.online.Social
 import org.triplea.mobile.app.OrientationMode
 import org.triplea.mobile.app.game.BattleRequest
+import org.triplea.mobile.app.game.resourceSummary
+import org.triplea.mobile.app.game.DiceFailedRequest
+import androidx.compose.ui.platform.LocalContext
+import org.triplea.mobile.app.game.ForumTurnRequest
+import org.triplea.mobile.app.forum.DiceFailedDialog
+import org.triplea.mobile.app.forum.ForumSavePostDialog
+import org.triplea.mobile.app.forum.captureScreen
+import androidx.compose.runtime.CompositionLocalProvider
+import org.triplea.mobile.app.forum.ForumTurnSheet
+import org.triplea.mobile.app.game.ManualForumPost
+import org.triplea.mobile.forum.NodeBbClient.GameThread
 import org.triplea.mobile.app.game.BattleState
 import org.triplea.mobile.app.game.BattleStrength
 import org.triplea.mobile.app.game.BattleStrengths
 import org.triplea.mobile.app.game.CasualtyNoticeRequest
 import org.triplea.mobile.app.game.CasualtyRequest
 import org.triplea.mobile.app.game.ConfirmRequest
+import org.triplea.mobile.app.game.EditHelper
 import org.triplea.mobile.app.game.EndTurnRequest
 import org.triplea.mobile.app.game.GameController
 import org.triplea.mobile.app.game.GameResult
 import org.triplea.mobile.app.game.GameSession
+import org.triplea.mobile.app.game.LocalSession
 import org.triplea.mobile.app.game.HistoryBlock
 import org.triplea.mobile.app.game.HistoryEvent
 import org.triplea.mobile.app.game.MadeMove
@@ -232,7 +250,7 @@ private val SIDE_PANEL_WIDTH = 260.dp
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun GameScreen(onQuit: () -> kotlin.Unit) {
+fun GameScreen(onQuit: () -> kotlin.Unit, onOpenForum: (GameThread) -> kotlin.Unit) {
     val session: GameSession = GameController.session ?: run {
         LaunchedEffect(Unit) { onQuit() }
         return
@@ -328,6 +346,27 @@ fun GameScreen(onQuit: () -> kotlin.Unit) {
     var unitPicker by remember(session) { mutableStateOf<UnitPickerSpec?>(null) }
     var showMenu by remember { mutableStateOf(false) }
     var showSaveDialog by remember { mutableStateOf(false) }
+    var manualPost by remember { mutableStateOf<ManualForumPost?>(null) }
+    /** The question just posted to the opponent: offers to stop here until they answer. */
+    var askedThread by remember { mutableStateOf<GameThread?>(null) }
+    val askContext = LocalContext.current
+    // a forum game waiting for an answer: the question can go to the opponent, with a screenshot and the save
+    val canAsk = GameController.forumThread != null && !GameController.watching && pending != null &&
+        pending !is ForumTurnRequest && pending !is DiceFailedRequest
+    // kept between frames (a battle redraws this screen every frame): a new one would redraw every dialog that reads it
+    val askOpponent: ((String) -> kotlin.Unit)? = remember(canAsk) {
+        if (canAsk) {
+            { question: String ->
+                scope.launch {
+                    val screenshot = captureScreen(askContext)
+                    manualPost = withContext(Dispatchers.Default) { GameController.manualForumPost() }
+                        ?.copy(question = question, screenshot = screenshot)
+                }
+            }
+        } else {
+            null
+        }
+    }
     var showQuitDialog by remember { mutableStateOf(false) }
     // the phone's back button: same question as "Quit to menu"; pages on top have their own handler
     BackHandler(enabled = !showQuitDialog) { showQuitDialog = true }
@@ -365,6 +404,44 @@ fun GameScreen(onQuit: () -> kotlin.Unit) {
     var topOverlayHeight by remember { mutableStateOf(0.dp) }
     /** The calculator waits for a tap on the map that chooses its territory. */
     var calcPicking by remember { mutableStateOf(false) }
+    // edit mode needs the engine on this device: local and forum games, never online ones or a replay
+    val localSession = (session as? LocalSession)?.local
+    // edit mode lives in the game data (saved with the game, switched off by the engine for AI turns)
+    // collected here, not as state: only a change of the flag recomposes the screen
+    // the step or player changing also re-reads it: the engine switches the flag off for AI turns without a data change
+    val editMode by produceState(false, session) {
+        if (localSession == null) return@produceState
+        merge(
+            GameController.dataVersion.map { },
+            GameController.status.map { it.stepName to it.playerName }.distinctUntilChanged().map { },
+        ).collect {
+            // watching a forum save plays nobody: no edit mode there, even if the save has it on
+            value = !GameController.watching &&
+                withContext(Dispatchers.Default) { runCatching { EditHelper.isEditMode(localSession) }.getOrDefault(false) }
+        }
+    }
+    var replayIndex by remember(session) { mutableStateOf<Int?>(null) }
+    val inHistory = replayIndex != null
+    /** The map is free for edits: not while a battle or another question waits (null is the gap between requests) or in the history. */
+    val editTools = editMode && !inHistory && (pending == null || EditHelper.editAllowed(pending))
+    /** The territory tool waiting for taps on the map. */
+    var editTool by remember(session) { mutableStateOf<EditTool?>(null) }
+    /** The territory the active tool's dialog is open for. */
+    var editTerritory by remember(session) { mutableStateOf<Territory?>(null) }
+    /** The player tool (PUs, techs, politics) whose dialog is open, with the player it opens on. */
+    var editPlayerTool by remember(session) { mutableStateOf<Pair<EditTool, GamePlayer>?>(null) }
+    val techEnabled by produceState(false, session) {
+        if (localSession == null) return@produceState
+        value = withContext(Dispatchers.Default) { runCatching { EditHelper.techEnabled(localSession) }.getOrDefault(false) }
+    }
+    val editToolsNow by rememberUpdatedState(editTools)
+    LaunchedEffect(editTools) {
+        if (!editTools) {
+            editTool = null
+            editTerritory = null
+            editPlayerTool = null
+        }
+    }
     // the attacker picked in the calculator holds for the turn; the next nation's turn starts with that nation
     var calcAttacker by remember(session, status.playerName) { mutableStateOf<String?>(null) }
     var gameNotes by remember { mutableStateOf<String?>(null) }
@@ -381,8 +458,6 @@ fun GameScreen(onQuit: () -> kotlin.Unit) {
     var aiMove by remember(session) { mutableStateOf<GameController.AiMove?>(null) }
     /** A replay of the history on the map: the items in play order and the one shown right now. */
     var replayList by remember(session) { mutableStateOf<List<ReplayItem>>(emptyList()) }
-    var replayIndex by remember(session) { mutableStateOf<Int?>(null) }
-    val inHistory = replayIndex != null
     LaunchedEffect(session) {
         GameController.aiMoves.collectLatest { move ->
             // with the pause at 0 the AI plays at full speed and the map stays where it is
@@ -403,6 +478,8 @@ fun GameScreen(onQuit: () -> kotlin.Unit) {
     var lastAutosaveRound by remember(session) { mutableIntStateOf(0) }
     var hiddenBattleId by remember(session) { mutableStateOf<UUID?>(null) }
     var phaseEndConfirm by remember(session) { mutableStateOf<PhaseEndConfirm?>(null) }
+    /** Ending combat move in edit mode: the end of the phase, waiting behind the edit-mode battle warning. */
+    var editModeEndMove by remember(session) { mutableStateOf<(() -> kotlin.Unit)?>(null) }
 
     // a short banner whenever the phase or the player changes, so transitions are noticeable
     var banner by remember(session) { mutableStateOf<PhaseBanner?>(null) }
@@ -698,6 +775,24 @@ fun GameScreen(onQuit: () -> kotlin.Unit) {
         }
     }
 
+    /**
+     * A map can draw a territory's units away from it, in an inset box (Moscow on Oil and Snow, at
+     * the map's top edge): the units the player can move are then not in the part that was tapped,
+     * so they seem gone and cannot be picked there (#9).
+     */
+    fun unitsDrawnElsewhere(request: MoveRequest, territory: Territory, tap: MapTap): Boolean {
+        val stacks = snapshot?.byName?.get(territory.name)?.stacks.orEmpty()
+        if (stacks.isEmpty()) return false
+        val tapped = session.mapData.getPolygons(territory.name).orEmpty()
+            .firstOrNull { it.contains(tap.x.toDouble(), tap.y.toDouble()) } ?: return false
+        val movable = MoveHelper.movableUnits(session, request.player, territory).toHashSet()
+        val own = stacks.filter { s -> s.units.any { it in movable } }
+        // the icon's middle counts: its corner is often just outside a small territory's outline
+        val half = session.mapData.defaultUnitWidth * session.mapData.defaultUnitScale / 2.0
+        // a tap on one of those icons itself still picks a unit from it
+        return own.isNotEmpty() && tap.stack !in own && own.none { tapped.contains(it.x + half, it.y + half) }
+    }
+
     fun onTap(tap: MapTap) {
         // callbacks read the state itself: a plain val of the composition would be a stale capture
         if (replayIndex != null) {
@@ -715,6 +810,12 @@ fun GameScreen(onQuit: () -> kotlin.Unit) {
             showCalc = true
             return
         }
+        if (editTool != null && editToolsNow) {
+            // a territory tool is active: the tap opens its dialog instead of selecting or moving
+            selectedTerritory = name
+            editTerritory = territory
+            return
+        }
         when (val request = pending) {
             is MoveRequest -> {
                 val from = moveFrom
@@ -723,6 +824,12 @@ fun GameScreen(onQuit: () -> kotlin.Unit) {
                     // finger lands on the enemy units standing there
                     selectedTerritory = name
                     planMove(request, from, territory, moveUnits)
+                    return
+                }
+                // before the stack: in a small territory the finger lands on the other side's units
+                if ((moveUnits.isEmpty() || territory == from) && unitsDrawnElsewhere(request, territory, tap)) {
+                    selectedTerritory = name
+                    openUnitMenu(territory)
                     return
                 }
                 val stack = tap.stack
@@ -744,6 +851,7 @@ fun GameScreen(onQuit: () -> kotlin.Unit) {
 
     fun onDoubleTap(tap: MapTap) {
         if (replayIndex != null) return // the unit menu works on the live game
+        if (editTool != null && editToolsNow) return onTap(tap)
         val name = tap.territory ?: return
         val territory = MoveHelper.territory(session, name) ?: return
         openUnitMenu(territory)
@@ -953,7 +1061,7 @@ fun GameScreen(onQuit: () -> kotlin.Unit) {
     val resourceLine = remember(status.playerName, snapshot) {
         runCatching {
             session.gameData.acquireReadLock().use {
-                session.gameData.playerList.getPlayerId(status.playerName)?.resources?.toString()
+                session.gameData.playerList.getPlayerId(status.playerName)?.let { resourceSummary(it, session.gameData) }
             }
         }.getOrNull().orEmpty()
     }
@@ -1031,6 +1139,33 @@ fun GameScreen(onQuit: () -> kotlin.Unit) {
 
     val chatChannel = (session as? OnlineSession)?.let { (if (spectating) "spectate:" else "game:") + it.gameId }
     val chatUnread = chatChannel?.let { rememberUnread(it, me, showChat) } ?: 0
+
+    fun switchEditMode(on: Boolean, then: () -> kotlin.Unit = {}) {
+        val local = localSession ?: return
+        scope.launch {
+            withContext(Dispatchers.Default) { runCatching { EditHelper.setEditMode(local, on) } }
+                .onSuccess { then() }
+                .onFailure { toast(it.message ?: "Edit mode could not be switched") }
+        }
+    }
+
+    /** The active tool again puts it away; a player tool opens its dialog and does not stay active. */
+    fun selectEditTool(tool: EditTool) {
+        when {
+            tool == editTool -> editTool = null
+            tool.needsTerritory -> editTool = tool
+            else -> scope.launch {
+                val name = status.playerName
+                val player = withContext(Dispatchers.Default) {
+                    runCatching { session.gameData.acquireReadLock().use { session.gameData.playerList.getPlayerId(name) } }.getOrNull()
+                }
+                // edit mode may have ended during the lookup; no stale dialog over a battle question
+                if (!editToolsNow) return@launch
+                if (player == null) toast("No player to edit for $name") else editPlayerTool = tool to player
+            }
+        }
+    }
+
     val menu: @Composable () -> kotlin.Unit = {
         if (chatChannel != null) {
             IconButton(onClick = { showChat = true }) {
@@ -1042,6 +1177,14 @@ fun GameScreen(onQuit: () -> kotlin.Unit) {
         Box {
             IconButton(onClick = { showMenu = true }) { Icon(Icons.Filled.MoreVert, contentDescription = "menu") }
             DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+                // offered while the map is free in a human's own phase; while on, always, so it can be switched off
+                if (localSession != null && (editMode || EditHelper.editAllowed(pending))) {
+                    DropdownMenuItem(
+                        text = { Text("Edit mode") },
+                        trailingIcon = if (editMode) { { Icon(Icons.Filled.Check, contentDescription = "on") } } else null,
+                        onClick = { showMenu = false; switchEditMode(!editMode) },
+                    )
+                }
                 DropdownMenuItem(
                     text = { Text(if (showDetails) "Hide details panel" else "Show details panel") },
                     onClick = { showMenu = false; showDetails = !showDetails },
@@ -1058,6 +1201,17 @@ fun GameScreen(onQuit: () -> kotlin.Unit) {
                     if (onlineInfo != null && !resigned) DropdownMenuItem(text = { Text("Give up") }, onClick = { showMenu = false; showResign = true })
                 }
                 DropdownMenuItem(text = { Text("Battle calculator") }, onClick = { showMenu = false; showCalc = true })
+                GameController.forumThread?.let { thread ->
+                    DropdownMenuItem(text = { Text("Forum thread") }, onClick = { showMenu = false; onOpenForum(thread) })
+                    if (!GameController.watching) {
+                        DropdownMenuItem(text = { Text("Post save to forum") }, onClick = {
+                            showMenu = false
+                            scope.launch {
+                                manualPost = withContext(Dispatchers.Default) { GameController.manualForumPost() }
+                            }
+                        })
+                    }
+                }
                 DropdownMenuItem(text = { Text("Quit to menu") }, onClick = { showMenu = false; showQuitDialog = true })
             }
         }
@@ -1146,7 +1300,7 @@ fun GameScreen(onQuit: () -> kotlin.Unit) {
     }
 
     val mapArea: @Composable (Modifier) -> kotlin.Unit = { areaModifier ->
-        Box(areaModifier) {
+        Box(if (editMode) areaModifier.border(3.dp, MaterialTheme.colorScheme.error) else areaModifier) {
             MapView(
                 snapshot = shown,
                 mapData = session.mapData,
@@ -1207,7 +1361,11 @@ fun GameScreen(onQuit: () -> kotlin.Unit) {
                     steps = turnSteps,
                     currentStep = currentTurnStep,
                     optional = optionalPhase,
-                    suffix = if (!status.isHumanTurn && aiSeconds >= 5) "${aiSeconds}s" else "",
+                    suffix = when {
+                        GameController.watching -> "watching"
+                        !status.isHumanTurn && aiSeconds >= 5 -> "${aiSeconds}s"
+                        else -> ""
+                    },
                     // portrait has the app bar above the map; landscape reaches the top edge
                     modifier = Modifier.align(Alignment.TopCenter).padding(top = if (landscape) edgeTop else 0.dp),
                 )
@@ -1233,11 +1391,32 @@ fun GameScreen(onQuit: () -> kotlin.Unit) {
                     Modifier.align(Alignment.TopEnd).padding(top = edgeTop, end = edgeEnd),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    if (editMode) {
+                        EditModeChip(onClose = { switchEditMode(false) }, modifier = Modifier)
+                        Spacer(Modifier.width(4.dp))
+                    }
                     Box(Modifier.widthIn(max = 240.dp)) { territoryChip(Modifier, false) }
                     Spacer(Modifier.width(4.dp))
                     menu()
                 }
             }
+            // the phase banner is further down, so it covers the online clock bar too
+            if (editTools) {
+                editTool?.let { tool ->
+                    // where the calculator's hint sits: below the turn strip
+                    OverlayChip(Modifier.align(Alignment.TopCenter).padding(top = edgeTop + if (landscape) 30.dp else 48.dp)) {
+                        Text("${tool.label}: tap a territory", style = MaterialTheme.typography.labelLarge)
+                    }
+                }
+                EditToolStrip(
+                    active = editTool,
+                    showTechs = techEnabled,
+                    onSelect = ::selectEditTool,
+                    // between the top row (menu, chips) and the phase buttons at the bottom
+                    modifier = Modifier.align(Alignment.CenterEnd).padding(end = edgeEnd, top = edgeTop + 48.dp, bottom = edgeBottom + 64.dp),
+                )
+            }
+
             // turn progress: one symbol per step of this nation's turn, the current one lit
             // the battle window
             if (currentBattle != null && battleVisible) {
@@ -1258,7 +1437,7 @@ fun GameScreen(onQuit: () -> kotlin.Unit) {
                             bottom = edgeBottom + if (actionsBelow) 60.dp else 8.dp,
                         ),
                 ) {
-                    BattleWindow(
+                    CompositionLocalProvider(LocalAskOpponent provides askOpponent) { BattleWindow(
                         battle = currentBattle,
                         images = images,
                         compact = landscape,
@@ -1271,7 +1450,7 @@ fun GameScreen(onQuit: () -> kotlin.Unit) {
                         colorOf = { name -> runCatching { Color(session.mapData.getPlayerColor(name).rgb) }.getOrNull() },
                         onDismiss = { hiddenBattleId = currentBattle.id },
                         modifier = Modifier.align(Alignment.TopCenter).heightIn(max = maxHeight),
-                    )
+                    ) }
                 }
             }
             // after the battle window, so drawn over it: the clock, the AI takeover and a lost connection stay in sight
@@ -1389,7 +1568,14 @@ fun GameScreen(onQuit: () -> kotlin.Unit) {
                         hasSelection = moveFrom != null,
                         onClearSelection = ::clearSelection,
                         onUndo = { showMoves = true },
-                        onDone = { confirm -> if (settings.confirmPhaseEnd) phaseEndConfirm = confirm else confirm.proceed() },
+                        onDone = { confirm ->
+                            when {
+                                // a lone battle is fought without the battle list, so warn before combat move ends
+                                editMode && (pending as? MoveRequest)?.nonCombat == false -> editModeEndMove = confirm.proceed
+                                settings.confirmPhaseEnd -> phaseEndConfirm = confirm
+                                else -> confirm.proceed()
+                            }
+                        },
                         onQuit = onQuit,
                         movesCount = madeMoves.size,
                         onOpenDialog = { dialogHidden = false },
@@ -1463,21 +1649,34 @@ fun GameScreen(onQuit: () -> kotlin.Unit) {
         Scaffold(
             topBar = {
                 TopAppBar(
+                    colors = if (editMode) TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        titleContentColor = MaterialTheme.colorScheme.onError,
+                        actionIconContentColor = MaterialTheme.colorScheme.onError,
+                    ) else TopAppBarDefaults.topAppBarColors(),
                     title = {
-                        PlayerHeader(
-                            status = status,
-                            gameName = session.gameData.gameName,
-                            resourceLine = resourceLine,
-                            images = images,
-                            playerColor = playerColor,
-                            separator = "  ·  ",
-                            large = true,
-                            compact = true,
-                            onFlagTap = ::jumpToCapital,
-                            timer = turnTimer,
-                        )
+                        Column {
+                            if (editMode) Text("EDIT MODE", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                            PlayerHeader(
+                                status = status,
+                                gameName = session.gameData.gameName,
+                                resourceLine = resourceLine,
+                                images = images,
+                                playerColor = playerColor,
+                                separator = "  ·  ",
+                                large = true,
+                                compact = true,
+                                onFlagTap = ::jumpToCapital,
+                                timer = turnTimer,
+                            )
+                        }
                     },
-                    actions = { menu() },
+                    actions = {
+                        if (editMode) {
+                            IconButton(onClick = { switchEditMode(false) }) { Icon(Icons.Filled.Close, contentDescription = "Turn off edit mode") }
+                        }
+                        menu()
+                    },
                 )
             },
             snackbarHost = { SnackbarHost(snackbarHostState) { DismissableSnackbar(it) } },
@@ -1574,7 +1773,15 @@ fun GameScreen(onQuit: () -> kotlin.Unit) {
     }
     }
 
-    // dialogs driven by engine questions
+    editModeEndMove?.let { endMove ->
+        EditModeBattleWarning(
+            onDismiss = { editModeEndMove = null },
+            onTurnOff = { editModeEndMove = null; switchEditMode(false) { endMove() } },
+        )
+    }
+
+    // dialogs driven by engine questions; those that must be answered offer "Ask opponent" in a forum game
+    CompositionLocalProvider(LocalAskOpponent provides askOpponent) {
     when (val request = pending) {
         is PurchaseRequest -> {
             val capacity = remember(request) { MoveHelper.placementCapacity(session, request.player) }
@@ -1582,7 +1789,11 @@ fun GameScreen(onQuit: () -> kotlin.Unit) {
                 PurchaseDialog(request, images, capacity, counts = purchaseCounts, onShowMap = { dialogHidden = true })
             }
         }
-        is BattleRequest -> BattleListDialog(request)
+        is BattleRequest -> if (editMode) {
+            EditModeBattleWarning(onTurnOff = { switchEditMode(false) })
+        } else {
+            BattleListDialog(request)
+        }
         is ConfirmRequest -> if (battleQuestion == null) ConfirmDialog(request)
         is CasualtyRequest -> if (casualtyRequest == null) CasualtyDialog(request, images)
         is SelectTerritoryRequest -> TerritoryPickerDialog(request)
@@ -1619,10 +1830,34 @@ fun GameScreen(onQuit: () -> kotlin.Unit) {
             },
             images,
         )
+        is DiceFailedRequest -> DiceFailedDialog(request)
+        is ForumTurnRequest -> {
+            val context = LocalContext.current
+            ForumTurnSheet(request) { thread, heldBack ->
+                if (heldBack) {
+                    android.widget.Toast.makeText(context, "Turn sent. The forum holds it for a moderator.", android.widget.Toast.LENGTH_LONG).show()
+                }
+                GameController.quit()
+                onOpenForum(thread)
+            }
+        }
         else -> {}
     }
+    }
     unitPicker?.let { UnitPickerDialog(it, images) }
-    messageDialog?.let { MessageDialog(it.title, it.text) { messageDialog = null } }
+    val territoryTool = editTool
+    if (localSession != null) {
+        editTerritory?.let { territory ->
+            if (territoryTool != null) {
+                // the tool stays active after the dialog, for the next territory
+                EditTerritoryDialog(territoryTool, territory, localSession, images) { error -> editTerritory = null; error?.let(::toast) }
+            }
+        }
+        editPlayerTool?.let { (tool, player) ->
+            EditPlayerDialog(tool, localSession, player, images) { error -> editPlayerTool = null; error?.let(::toast) }
+        }
+    }
+    messageDialog?.let { MessageDialog(it.title, it.text, it.images) { messageDialog = null } }
     var resultSeen by remember(session) { mutableStateOf(false) }
     gameOver?.takeIf { !it.replay && !resultSeen }?.let { result ->
         ResultDialog(result, session, images, onLeave = onQuit, onStay = { resultSeen = true })
@@ -1644,6 +1879,37 @@ fun GameScreen(onQuit: () -> kotlin.Unit) {
         )
     }
 
+    manualPost?.let { post ->
+        ForumSavePostDialog(post) { heldBack ->
+            manualPost = null
+            when (heldBack) {
+                null -> {}
+                true -> toast("Save posted. The forum holds it for a moderator.")
+                false -> toast("Save posted to the forum thread.")
+            }
+            if (heldBack != null && post.question.isNotEmpty()) askedThread = post.thread
+        }
+    }
+    askedThread?.let { thread ->
+        AlertDialog(
+            onDismissRequest = { askedThread = null },
+            title = { Text("Question posted") },
+            text = {
+                Text(
+                    "Stop here until your opponent answers? The game is saved at this question. Go on later with " +
+                        "Load game, or with \"Open save\" on your post in the thread; it keeps posting to the thread.",
+                )
+            },
+            confirmButton = {
+                Button(onClick = {
+                    askedThread = null
+                    GameController.quit()
+                    onOpenForum(thread)
+                }) { Text("Wait for the answer") }
+            },
+            dismissButton = { TextButton(onClick = { askedThread = null }) { Text("Keep playing") } },
+        )
+    }
     if (showSaveDialog) {
         SaveGameDialog(
             defaultName = "${session.gameData.gameName} R${status.round}".replace(Regex("[^A-Za-z0-9 _-]"), ""),
@@ -1995,6 +2261,20 @@ private fun ButtonLabel(icon: androidx.compose.ui.graphics.vector.ImageVector, t
         Spacer(Modifier.width(6.dp))
         Text(text, style = MaterialTheme.typography.labelLarge)
     }
+}
+
+/**
+ * In edit mode the engine rolls no casualties for the human: losses are chosen freely, none by
+ * default. Shown before the battles, with only the way out. [onDismiss] null: it must be answered.
+ */
+@Composable
+private fun EditModeBattleWarning(onDismiss: (() -> kotlin.Unit)? = null, onTurnOff: () -> kotlin.Unit) {
+    AppDialog(
+        title = "Edit mode is on",
+        subtitle = "Edit mode is on: battles would not kill anything. Turn off edit mode to fight normally.",
+        onDismiss = onDismiss,
+        buttons = { Button(onClick = onTurnOff) { Text("Turn off edit mode") } },
+    ) {}
 }
 
 /** A question asked before a phase is ended, because phases cannot be re-entered. */
