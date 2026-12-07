@@ -487,8 +487,9 @@ the game; a human seat on a phone is played through JSON messages (`protocol/`):
   `2026-10.16.15815` instead of the mobile engine fork; `MobileDisplay.unitsMoved` therefore has no
   `@Override`. Its WebSocket frame limit (`maxFrameSize` = 64 KB) refuses oversized frames before
   they are buffered, which closes the earlier "64 KB check after buffering" gap.
-- **In the app** (milestone 2c, debug builds only until a public server exists): Home has an
-  "Online" button and Settings a "Server URL" field (default `http://10.0.2.2:8080`, the host seen
+- **In the app** (milestone 2c, debug builds only until a public server exists): Home > Multiplayer
+  has an "Online" card next to Play by Forum (`MultiplayerScreen`; release builds show Play by Forum
+  only), and Settings a "Server URL" field (default `http://10.0.2.2:8080`, the host seen
   from the emulator). The Online screen logs in or registers (registering needs the "I am 16 or
   older" checkbox; the server refuses `ageConfirmed = false`). On Android 17 it asks for
   `ACCESS_LOCAL_NETWORK` first. Its menu has "Log out", "Account" and "Privacy policy".
@@ -520,8 +521,8 @@ the game; a human seat on a phone is played through JSON messages (`protocol/`):
     lobby game (every new game starts in status `lobby`) opens the setup screen.
   - **Lobby:** visible lobby games with an open seat the player does not hold yet ("Join" or a tap
     opens the setup screen), running games to watch ("Watch"); "Join with an invite code" takes the
-    `<game id>:<code>` invite and a nation typed in (a link
-    game is invisible before joining, so its open nations cannot be listed), then opens the setup
+    code (or the `<game id>:<code>` invite the copy button shares), looks the game up
+    (`ServerApi.gameByCode`, `GET /games/by-code/{code}`) and offers its open seats, then opens the setup
     screen; the lobby chat underneath.
   - **Friends** (redesigned in milestone 3c): cards in sections Requests (Accept / ✕), Online and
     Offline, then Blocked ("Unblock"). Each friend card has an avatar initial with a status dot
@@ -577,9 +578,11 @@ the game; a human seat on a phone is played through JSON messages (`protocol/`):
     is left with Back). The server sends every message to all of a user's sockets, so each socket
     ignores the other's messages; the social one hands `ChatMessage`, `ChatError`, `Presence`,
     `LobbyUpdate`, `FriendsChanged`, `Clock`, `DefenderNotice` and `DefenderNoticeClosed` to `Social`,
-    whose `StateFlow`s the screens collect (and calls `onConnected` before each Hello). A `LobbyUpdate` of a lobby,
-    finished or deleted game reloads the lists (300 ms debounce); one of a running game replaces its
-    card in place (`Social.gameUpdates`, see milestone 3d below), and an open game takes its own as its seat info (also fetched 3 s after a clock
+    whose `StateFlow`s the screens collect (and calls `onConnected` before each Hello). Every `LobbyUpdate`
+    changes the Online screen's lists in place (`Social.gameUpdates`, `LobbyLists`: what the next GET /games and
+    GET /lobby would show, so no request per change); `FriendsChanged`, a (re)connect of the social socket and a
+    return from the background reload them (300 ms debounce), since updates sent while it was down are lost. The
+    setup screen applies its own game's updates; a deleted one is loaded once more. An open game takes its own as its seat info (also fetched 3 s after a clock
     change or a new step, which catch AI takeovers and hand-backs); chat is merged by id and sorted (ids may arrive out of order), at most 200 per
     channel. Ruling: a second socket instead of splitting `GameConnection` keeps its 2c behaviour
     untouched; cost: two connections per device during a game.
@@ -792,7 +795,6 @@ political relationships. It also lets the player move own units freely, without 
     sign-in first; mail delivery and confirmed addresses exist now, the rule is not enforced;
   - the privacy policy is a German template with placeholders, bundled as a copy that must be kept
     equal to the server's `PRIVACY.md` by hand;
-  - "Join by code" needs the nation typed in (the server has no lookup by invite code);
   - chat shows the newest 50 messages of a channel's history (no paging back) plus what arrives
     live; Presence is only sent on changes, so the online dots come from the last friends list
     plus the changes since;

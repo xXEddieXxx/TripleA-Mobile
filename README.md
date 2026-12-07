@@ -84,7 +84,7 @@ in-app purchases.
    rules of that scenario.
 4. **More maps.** Open the *Map browser*, search or filter, and tap *Download*. Maps are
    downloaded straight from the TripleA map library on GitHub.
-5. **Play online.** Tap *Play by Forum* and sign in with your forum account. Before your first
+5. **Play online.** Tap *Multiplayer* > *Play by Forum* and sign in with your forum account. Before your first
    forum game, register your email at the dice server (the app links to its page).
 
 There are two downloads. The **release** is the version to play: tested, signed, and updated

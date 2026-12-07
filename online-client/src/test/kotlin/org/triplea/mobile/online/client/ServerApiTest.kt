@@ -39,6 +39,24 @@ class ServerApiTest {
     }
 
     @Test
+    fun `a game is looked up by its invite code, which stays one path segment`() {
+        store.tokens = TokensDto("a1", "r1", 900, "alice")
+        server.enqueue(json(200, """{"id":"g1","mapName":"minimap","gameName":"Minimap","status":"lobby","seats":[{"nation":"Italians","kind":"OPEN"}],"version":0,"round":0,"step":null,"currentPlayer":null}"""))
+        server.enqueue(json(404, """{"error":"No game with this code"}"""))
+
+        assertThat(api.gameByCode("Ab12Cd34Ef56").seats.single().nation).isEqualTo("Italians")
+        assertThat(server.takeRequest().url.encodedPath).isEqualTo("/games/by-code/Ab12Cd34Ef56")
+        // an unknown code: the server's answer
+        assertThatThrownBy { api.gameByCode("nope123") }.hasMessageContaining("No game with this code")
+        assertThat(server.takeRequest().url.encodedPath).isEqualTo("/games/by-code/nope123")
+        // typed text that could climb out of the route never makes a request
+        for (bad in listOf("..", ".", "../../account", "")) {
+            assertThatThrownBy { api.gameByCode(bad) }.hasMessage("No game with this code")
+        }
+        assertThat(server.requestCount).isEqualTo(2)
+    }
+
+    @Test
     fun `rated option and the leaderboard`() {
         store.tokens = TokensDto("a1", "r1", 900, "alice")
         server.enqueue(json(200, """{"id":"g1","mapName":"minimap","gameName":"Minimap","status":"lobby","seats":[],"version":0,"round":0,"step":null,"currentPlayer":null,"rated":true}"""))

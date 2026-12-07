@@ -50,6 +50,7 @@ import org.triplea.mobile.app.ui.GameScreen
 import org.triplea.mobile.app.ui.AboutScreen
 import org.triplea.mobile.app.ui.DirectChatScreen
 import org.triplea.mobile.app.ui.HomeScreen
+import org.triplea.mobile.app.ui.MultiplayerScreen
 import org.triplea.mobile.app.ui.HowToPlayScreen
 import org.triplea.mobile.app.ui.LoadGameScreen
 import org.triplea.mobile.app.ui.MapBrowserScreen
@@ -282,12 +283,18 @@ private fun AppRoutes(navController: NavHostController, modifier: Modifier) {
                     navController.navigate("setup")
                 },
                 onLoadGames = { navController.navigate("load") },
-                onPlayByForum = { navController.navigate("forum") },
+                onMultiplayer = { navController.navigate("multiplayer") },
                 onMapBrowser = { navController.navigate("maps") },
                 onSettings = { navController.navigate("settings") },
                 onHowToPlay = { navController.navigate("howto") },
                 onAbout = { navController.navigate("about") },
+            )
+        }
+        composable("multiplayer") {
+            MultiplayerScreen(
                 onOnline = { navController.navigate("online") },
+                onPlayByForum = { navController.navigate("forum") },
+                onBack = { navController.popBackStack() },
             )
         }
         composable("online") {

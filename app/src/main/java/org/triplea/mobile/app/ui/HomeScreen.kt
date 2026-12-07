@@ -30,7 +30,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
-import org.triplea.mobile.app.BuildConfig
 import org.triplea.mobile.app.R
 import java.nio.file.Path
 import java.time.Instant
@@ -47,12 +46,11 @@ import org.triplea.mobile.app.update.UpdateCard
 fun HomeScreen(
     onNewGame: () -> Unit,
     onLoadGames: () -> Unit,
-    onPlayByForum: () -> Unit,
+    onMultiplayer: () -> Unit,
     onMapBrowser: () -> Unit,
     onSettings: () -> Unit,
     onHowToPlay: () -> Unit,
     onAbout: () -> Unit,
-    onOnline: () -> Unit,
 ) {
     var ready by remember { mutableStateOf(AppServices.contentInstalled) }
     var saves by remember { mutableStateOf<List<Path>>(emptyList()) }
@@ -93,12 +91,8 @@ fun HomeScreen(
                 Text(if (saves.isEmpty()) "Load game" else "Load game (${saves.size})")
             }
             Spacer(Modifier.height(12.dp))
-            if (BuildConfig.DEBUG) {
-                // online play stays in debug builds until a public server exists
-                OutlinedButton(onClick = onOnline, modifier = Modifier.fillMaxWidth()) { Text("Online") }
-                Spacer(Modifier.height(12.dp))
-            }
-            OutlinedButton(onClick = onPlayByForum, modifier = Modifier.fillMaxWidth()) { Text("Play by Forum") }
+            // Online (debug builds until a public server exists) and Play by Forum
+            OutlinedButton(onClick = onMultiplayer, modifier = Modifier.fillMaxWidth()) { Text("Multiplayer") }
             Spacer(Modifier.height(12.dp))
             OutlinedButton(onClick = onMapBrowser, modifier = Modifier.fillMaxWidth()) { Text("Map browser") }
             Spacer(Modifier.height(12.dp))

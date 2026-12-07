@@ -31,7 +31,7 @@ In the mobile repo build the debug APK once: `./gradlew :app:assembleDebug`.
    $ADB -s emulator-5556 wait-for-device; $ADB -s emulator-5556 shell getprop sys.boot_completed
    ```
 2. Install on both: `$ADB -s <serial> install -r --user 0 app/build/outputs/apk/debug/app-debug.apk`.
-3. On each: Home > Online. On Android 17 allow "find, connect to ... nearby devices"
+3. On each: Home > Multiplayer > Online. On Android 17 allow "find, connect to ... nearby devices"
    (`ACCESS_LOCAL_NETWORK`); without it the login times out on `10.0.2.2`.
 4. Make alice and bob friends (Friends tab: alice "Add friend" `bob`, bob Accept). Emulator 1:
    log in as `alice`. New online game > Minimap: the setup screen opens with Russians "alice" and

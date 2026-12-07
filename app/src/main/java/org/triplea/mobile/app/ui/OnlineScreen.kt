@@ -55,6 +55,9 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Tab
@@ -100,12 +103,14 @@ import org.triplea.mobile.app.NavArgs
 import org.triplea.mobile.app.push.PushPlatform
 import org.triplea.mobile.app.R
 import org.triplea.mobile.app.game.GameController
+import org.triplea.mobile.app.online.LobbyLists
 import org.triplea.mobile.app.online.OnlineApi
 import org.triplea.mobile.app.online.Social
 import org.triplea.mobile.app.online.TurnCheckWorker
 import org.triplea.mobile.online.client.ServerApi
 import org.triplea.mobile.protocol.FriendDto
 import org.triplea.mobile.protocol.GameInfoDto
+import org.triplea.mobile.protocol.LobbyUpdate
 import org.triplea.mobile.protocol.TurnInfoDto
 import java.nio.file.Path
 
@@ -148,8 +153,8 @@ fun OnlineScreen(
     var mailOn by remember { mutableStateOf(false) }
     var games by remember { mutableStateOf<List<GameInfoDto>>(emptyList()) }
     var lobbyGames by remember { mutableStateOf<List<GameInfoDto>>(emptyList()) }
-    // cards pushed since the running reload started (Main only): newer than what that reload fetches
-    val pushed = remember { mutableMapOf<String, GameInfoDto>() }
+    // updates pushed since the running reload started (Main only, in order): newer than what that reload fetches
+    val pushed = remember { mutableListOf<LobbyUpdate>() }
     var friends by remember { mutableStateOf<List<FriendDto>>(emptyList()) }
     var showJoinByCode by remember { mutableStateOf(false) }
     var showMenu by remember { mutableStateOf(false) }
@@ -180,8 +185,9 @@ fun OnlineScreen(
                     Social.resetPresence()
                     Triple(server.games().also(Social::learnSkew), server.lobby(), server.friends()).also { Social.loadBlocks() }
                 }
-                games = mine.map { pushed[it.id] ?: it }
-                lobbyGames = lobby.map { pushed[it.id] ?: it }
+                val me = username.orEmpty()
+                games = pushed.fold(mine) { list, update -> LobbyLists.mine(list, update, me) }
+                lobbyGames = pushed.fold(lobby) { list, update -> LobbyLists.lobby(list, update, me) }
                 friends = friendList
                 Social.friendsLoaded(friendList)
             } catch (e: CancellationException) {
@@ -252,19 +258,22 @@ fun OnlineScreen(
         // an unreachable or older server: no e-mail features
         if (username == null) mailOn = withContext(Dispatchers.IO) { runCatching { server.features().email }.getOrDefault(false) }
     }
-    // the first run loads the lists, later ones follow the server's lobby LobbyUpdates and FriendsChanged: a burst
-    // of them waits 300 ms and reloads once (a newer one cancels this effect's delay)
+    // the first run loads the lists, later ones follow FriendsChanged and a (re)connect: a burst of them waits
+    // 300 ms and reloads once (a newer one cancels this effect's delay)
     LaunchedEffect(username, lobbyVersion) {
         if (username == null) return@LaunchedEffect
         if (lobbyVersion > 0) delay(LOBBY_RELOAD_DELAY_MS)
         reload()
     }
-    // a running game's LobbyUpdate (the turn passed) replaces its card; a game in neither list waits for the next reload
+    // every LobbyUpdate changes the lists in place, without a request; one that lands during a reload is applied
+    // again to that reload's result
     LaunchedEffect(Unit) {
-        Social.gameUpdates.collect { game ->
-            pushed[game.id] = game
-            games =games.map { if (it.id == game.id) game else it }
-            lobbyGames = lobbyGames.map { if (it.id == game.id) game else it }
+        Social.gameUpdates.collect { update ->
+            val me = username.orEmpty()
+            // only a running reload needs it again; between reloads the list would only grow
+            if (loadJob?.isActive == true) pushed += update
+            games = LobbyLists.mine(games, update, me)
+            lobbyGames = LobbyLists.lobby(lobbyGames, update, me)
         }
     }
 
@@ -356,7 +365,17 @@ fun OnlineScreen(
 
     if (username == null) return
     if (showJoinByCode) {
-        JoinByCodeDialog(onDismiss = { showJoinByCode = false }) { id, code, nation ->
+        JoinByCodeDialog(
+            find = { code ->
+                try {
+                    withContext(Dispatchers.IO) { api.getOrThrow().gameByCode(code) }
+                } finally {
+                    // a refused refresh logged out, as after run(): back to the login form
+                    username = tokens.tokens?.username
+                }
+            },
+            onDismiss = { showJoinByCode = false },
+        ) { id, code, nation ->
             showJoinByCode = false
             run(done = { onOpenSetup(id) }) { it.join(id, nation, code) }
         }
@@ -843,32 +862,88 @@ private fun TextDialog(
     }
 }
 
-/** Reads an invite ("gameId:code", as the copy button shares it) and the nation to take. */
+/**
+ * Reads an invite (the code, or "gameId:code" as the copy button shares it), looks the game up with [find] and offers
+ * its open seats; [onJoin] gets the game id, the code and the chosen nation.
+ */
 @Composable
-private fun JoinByCodeDialog(onDismiss: () -> kotlin.Unit, onJoin: (String, String, String) -> kotlin.Unit) {
+private fun JoinByCodeDialog(
+    find: suspend (code: String) -> GameInfoDto,
+    onDismiss: () -> kotlin.Unit,
+    onJoin: (String, String, String) -> kotlin.Unit,
+) {
     var invite by remember { mutableStateOf("") }
-    var nation by remember { mutableStateOf("") }
-    val parts = invite.trim().split(':')
-    val valid = parts.size == 2 && parts.all { it.isNotBlank() } && nation.isNotBlank()
+    var found by remember { mutableStateOf<GameInfoDto?>(null) }
+    var nation by remember { mutableStateOf<String?>(null) }
+    var problem by remember { mutableStateOf<String?>(null) }
+    var searching by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    // "gameId:code", also typed as "gameId: code"
+    val code = invite.substringAfterLast(':').trim()
+    val open = found?.seats.orEmpty().filter { it.kind == "OPEN" && it.username == null }.map { it.nation }
     AppDialog(
         title = "Join by code",
         onDismiss = onDismiss,
         buttons = {
             TextButton(onClick = onDismiss) { Text("Cancel") }
-            Button(enabled = valid, onClick = { onJoin(parts[0], parts[1], nation.trim()) }) { Text("Join") }
+            val game = found
+            if (game == null) {
+                Button(
+                    enabled = code.isNotBlank() && !searching,
+                    onClick = {
+                        searching = true
+                        problem = null
+                        scope.launch {
+                            // the field is locked while this runs, so the result belongs to the code still shown
+                            try {
+                                val game = find(code)
+                                found = game
+                                // one open seat: nothing to choose
+                                nation = game.seats.filter { it.kind == "OPEN" && it.username == null }.singleOrNull()?.nation
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                problem = e.message ?: "No game with this code"
+                            } finally {
+                                searching = false
+                            }
+                        }
+                    },
+                ) { Text("Find game") }
+            } else {
+                Button(enabled = nation != null, onClick = { nation?.let { onJoin(game.id, code, it) } }) { Text("Join") }
+            }
         },
     ) {
         Column(Modifier.padding(horizontal = 20.dp)) {
             OutlinedTextField(
                 invite,
-                { invite = it },
+                { invite = it; found = null; nation = null; problem = null },
                 label = { Text("Invite code") },
                 leadingIcon = { Icon(Icons.Filled.Key, contentDescription = null) },
+                enabled = !searching,
+                isError = problem != null,
+                supportingText = problem?.let { { Text(it) } },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
-            // a link game is invisible until joined, so its open nations cannot be listed here
-            OutlinedTextField(nation, { nation = it }, label = { Text("Nation") }, supportingText = { Text("As the host told you") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            found?.let { game ->
+                Text(
+                    if (game.creator.isBlank()) game.gameName else "${game.gameName} by ${game.creator}",
+                    style = MaterialTheme.typography.titleSmall,
+                    modifier = Modifier.padding(top = 12.dp, bottom = 4.dp),
+                )
+                if (open.isEmpty()) Text("No open seat left in this game.")
+                open.forEach { seat ->
+                    Row(
+                        Modifier.fillMaxWidth().selectable(selected = seat == nation, onClick = { nation = seat }, role = Role.RadioButton),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(selected = seat == nation, onClick = null)
+                        Text(seat, modifier = Modifier.padding(start = 8.dp))
+                    }
+                }
+            }
         }
     }
 }

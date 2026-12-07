@@ -48,12 +48,12 @@ object Social {
     private val _presence = MutableStateFlow<Map<String, Boolean>>(emptyMap())
     val presence = _presence.asStateFlow()
 
-    /** Bumped on every LobbyUpdate (except of a running game) and FriendsChanged: the screens reload their lists. */
+    /** Bumped on FriendsChanged and every Hello of the social socket (also after the background): the screens reload their lists. */
     private val _lobbyVersion = MutableStateFlow(0)
     val lobbyVersion = _lobbyVersion.asStateFlow()
 
-    /** A running game's LobbyUpdate (the server sends one when the turn passes): the Online screen replaces its card. */
-    private val _gameUpdates = MutableSharedFlow<GameInfoDto>(extraBufferCapacity = 64)
+    /** Every LobbyUpdate: the Online screen applies it to its lists in place ([LobbyLists]), no reload. */
+    private val _gameUpdates = MutableSharedFlow<LobbyUpdate>(extraBufferCapacity = 64)
     val gameUpdates = _gameUpdates.asSharedFlow()
 
     /** The server's clock minus the phone's, learned from a running turn clock in a received game; 0 until one is seen. */
@@ -122,8 +122,15 @@ object Social {
             server,
             { if (connection === opened) received(it) },
             { reason -> stopped(opened, reason) },
-            // the server re-sends the open ones after the Hello; one closed while the socket was down disappears
-            { if (connection === opened) _notices.value = emptyMap() },
+            // the server re-sends the open ones after the Hello; one closed while the socket was down disappears.
+            // LobbyUpdates sent before this Hello are lost (while the socket was down, or between a screen's first
+            // load and the first Hello): the lists load once again, after every Hello
+            {
+                if (connection === opened) {
+                    _notices.value = emptyMap()
+                    _lobbyVersion.update { it + 1 }
+                }
+            },
         )
         connection = opened.also { it.open() }
     }
@@ -173,8 +180,8 @@ object Social {
         val server = api ?: return
         // a start() while away has not opened one yet
         connection?.resume() ?: connect(server)
-        // lobby changes and chat sent while away were missed: the lists reload, every chat loaded since login its newest page
-        _lobbyVersion.update { it + 1 }
+        // lobby changes and chat sent while away were missed: the reconnect's Hello reloads the lists, every chat
+        // loaded since login loads its newest page here
         val channels = _chat.value.keys
         val started = generation
         if (channels.isNotEmpty()) thread(isDaemon = true, name = "chat-catch-up") {
@@ -230,11 +237,10 @@ object Social {
             }
             is ChatError -> _chatError.value = message
             is Presence -> _presence.update { it + (message.username to message.online) }
-            is LobbyUpdate -> if (message.game.status == "running" && !message.deleted) {
-                learnSkew(listOf(message.game))
-                _gameUpdates.tryEmit(message.game)
-            } else {
-                _lobbyVersion.update { it + 1 }
+            is LobbyUpdate -> {
+                if (message.game.status == "running" && !message.deleted) learnSkew(listOf(message.game))
+                // a full buffer (64 behind) drops one: reload then, rather than show a list that is wrong
+                if (!_gameUpdates.tryEmit(message)) _lobbyVersion.update { it + 1 }
             }
             // the Online screen's reload takes the friends list too
             is FriendsChanged -> _lobbyVersion.update { it + 1 }

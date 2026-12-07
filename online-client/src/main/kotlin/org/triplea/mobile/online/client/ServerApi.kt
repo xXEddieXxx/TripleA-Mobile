@@ -106,6 +106,18 @@ class ServerApi(baseUrl: String, private val tokens: TokenStore, internal val cl
     /** Lobby games the user may see (public, friends-only of a friend, and those they hold a seat in). */
     fun lobby(): List<GameInfoDto> = authed(ListSerializer(GameInfoDto.serializer())) { get("/lobby") }
 
+    /**
+     * The lobby link game of invite [code], as a stranger sees it (its seats, no code), so the app can offer the open
+     * ones before joining. Codes are letters and digits: anything else (".." would climb out of the route) is refused
+     * here with the server's answer for an unknown code, without a request.
+     */
+    fun gameByCode(code: String): GameInfoDto {
+        if (code.isEmpty() || !code.all { it.isLetterOrDigit() }) throw IllegalArgumentException(NO_SUCH_CODE)
+        return authed(GameInfoDto.serializer()) {
+            Request.Builder().url(base.newBuilder().addPathSegments("games/by-code").addPathSegment(code).build())
+        }
+    }
+
     /** Takes the OPEN seat [nation] of lobby game [id]; link games need [inviteCode]. */
     fun join(id: String, nation: String, inviteCode: String? = null): GameInfoDto =
         authed(GameInfoDto.serializer()) { post("/games/$id/join", JoinRequest.serializer(), JoinRequest(nation, inviteCode)) }
@@ -305,6 +317,7 @@ class ServerApi(baseUrl: String, private val tokens: TokenStore, internal val cl
 
     private companion object {
         const val LOG_IN_AGAIN = "please log in again"
+        const val NO_SUCH_CODE = "No game with this code"
         const val MAX_SAVE_BYTES = 64L * 1024 * 1024
         const val DELETE_TIMEOUT_MINUTES = 3L
         val JSON_TYPE = "application/json".toMediaType()

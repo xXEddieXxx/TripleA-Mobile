@@ -292,11 +292,25 @@ fun OnlineSetupScreen(
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     // a key: taking a seat ("Take seat") starts the poll, losing the last one stops it
     val holdsSeat = game?.seats.orEmpty().any { it.username == me }
-    // the start comes as a running game's LobbyUpdate, which does not bump lobbyVersion
+    // this game's LobbyUpdates (joins, Ready, options, the start) are applied as they come; a deleted game is loaded
+    // once more, so the load's "gone" handling runs
+    var reloads by remember { mutableIntStateOf(0) }
     LaunchedEffect(id) {
-        Social.gameUpdates.collect { if (it.id == id) { applied++; game = it } }
+        Social.gameUpdates.collect { update ->
+            if (update.game.id != id) return@collect
+            if (update.deleted) {
+                reloads++
+            } else {
+                applied++
+                // a link game's copy without the code (a leaver's) keeps the one already known: "Take seat" needs it.
+                // A game that stopped being a link game has no code any more
+                game = update.game.let { new ->
+                    if (new.inviteCode == null && new.visibility == "link") new.copy(inviteCode = game?.inviteCode) else new
+                }
+            }
+        }
     }
-    LaunchedEffect(id, lobbyVersion, api, holdsSeat) {
+    LaunchedEffect(id, lobbyVersion, reloads, api, holdsSeat) {
         val shown = id ?: return@LaunchedEffect
         val server = api.getOrNull() ?: return@LaunchedEffect
         Social.start(server)
