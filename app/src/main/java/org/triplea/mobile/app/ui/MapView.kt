@@ -1,5 +1,6 @@
 package org.triplea.mobile.app.ui
 
+import android.graphics.BlendMode
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
@@ -42,6 +43,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import games.strategy.engine.data.Unit
 import games.strategy.triplea.ui.mapdata.MapData
+import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.ceil
@@ -238,6 +240,17 @@ fun MapView(
         (mapData.defaultUnitWidth * mapData.defaultUnitScale).toFloat().coerceAtLeast(8f) * unitScale
     }
     val paints = remember { MapPaints() }
+    // map.mapBlends: the relief is meant to be blended in (desktop "Show Map Blends"), not laid
+    // opaque over the owner colours (Broken Earth); desktop's own blend mixes relief and base tile only
+    val reliefPaint = remember(mapData) {
+        Paint(Paint.FILTER_BITMAP_FLAG).apply {
+            if ("true".equals(mapData.getProperty(MapData.PROPERTY_MAP_MAPBLENDS), ignoreCase = true)) {
+                alpha = (runCatching { mapData.mapBlendAlpha }.getOrDefault(0.5f).coerceIn(0f, 1f) * 255).toInt()
+                // "normal" and desktop-only modes have no Android twin: plain alpha blending
+                blendMode = runCatching { BlendMode.valueOf(mapData.mapBlendMode.uppercase(Locale.ROOT)) }.getOrNull()
+            }
+        }
+    }
     val scope = rememberCoroutineScope()
     val minTouchPx = with(LocalDensity.current) { (if (largeTouchTargets) 60.dp else 44.dp).toPx() }
     val contrast = if (highContrast) 1.8f else 1f
@@ -376,7 +389,7 @@ fun MapView(
                         val left = (tx * TILE_SIZE).toFloat()
                         val top = (ty * TILE_SIZE).toFloat()
                         dst.set(left, top, left + decoded.bitmap.width * decoded.sampleSize, top + decoded.bitmap.height * decoded.sampleSize)
-                        canvas.drawBitmap(decoded.bitmap, null, dst, paints.bitmap)
+                        canvas.drawBitmap(decoded.bitmap, null, dst, reliefPaint)
                     }
                 }
                 if (state.wrapX) canvas.restore()
