@@ -1,7 +1,7 @@
 # Privacy policy
 
-This policy covers the online features of TripleA Mobile. If you only play offline on your own
-device, nothing is sent to us.
+This policy covers the online features of TripleA Mobile. If you only play offline, the app only
+sends an anonymous daily usage note (see below), which you can turn off.
 
 Contact: support@triplea-mobile.de
 
@@ -17,6 +17,8 @@ Contact: support@triplea-mobile.de
   messages before and after it (also from a private chat, but only when a message there is
   reported), a copy of a reported name or status, the players of a reported game, and every
   moderation action. Moderators see nothing else of private chats.
+- Usage statistics: once a day the app sends that it was used, with its version and platform. No ID
+  or personal data. You can turn this off in Settings.
 - Technical data: login tokens, a push token for "your turn" notifications (Android app), and your
   IP address for a short time to stop abuse.
 
@@ -38,6 +40,7 @@ We use no cookies, no tracking and no ads. We do not sell or share your data.
 - Chat: 90 days.
 - Reports and moderation actions: 1 year (for a permanent ban, as long as it lasts).
 - Codes, tokens and IP addresses: a few minutes to a few days.
+- Usage counts: kept as plain numbers per day.
 
 ## Your choices
 
