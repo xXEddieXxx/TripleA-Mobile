@@ -54,6 +54,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import org.triplea.config.product.ProductVersionReader
+import org.triplea.mobile.app.AppSettings
 import org.triplea.mobile.app.R
 import org.triplea.mobile.app.update.UpdateSection
 
@@ -113,8 +114,11 @@ fun AboutScreen(onBack: () -> Unit) {
                 Column(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     Image(painterResource(R.drawable.triplea_logo), contentDescription = null, modifier = Modifier.height(112.dp))
                     Text("TripleA Mobile", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.padding(top = 8.dp))
-                    // hidden like Android's build number: seven taps reveal the upstream engine version
-                    Pill("Version $version", Modifier.padding(top = 8.dp).clip(CircleShape).clickable { versionTaps++ })
+                    // hidden like Android's build number: seven taps reveal the upstream engine version and
+                    // the Developer section in Settings
+                    Pill("Version $version", Modifier.padding(top = 8.dp).clip(CircleShape).clickable {
+                        if (++versionTaps == 7) AppSettings.update { it.copy(developerOptions = true) }
+                    })
                     if (versionTaps >= 7) {
                         val engine = remember { runCatching { ProductVersionReader.getCurrentVersion() }.getOrNull() ?: "?" }
                         Pill("Engine $engine", Modifier.padding(top = 8.dp))

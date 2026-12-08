@@ -489,8 +489,10 @@ the game; a human seat on a phone is played through JSON messages (`protocol/`):
   they are buffered, which closes the earlier "64 KB check after buffering" gap.
 - **In the app** (milestone 2c, debug builds only until a public server exists): Home > Multiplayer
   has an "Online" card next to Play by Forum (`MultiplayerScreen`; release builds show Play by Forum
-  only), and Settings a "Server URL" field (default `http://10.0.2.2:8080`, the host seen
-  from the emulator). The Online screen logs in or registers (registering needs the "I am 16 or
+  only). The app plays on `https://play.triplea-mobile.de` (`DEFAULT_SERVER_URL`) and shows no
+  address. Another server is set in a hidden Developer section of Settings, unlocked by seven taps on
+  the version in About: "Default server" off, then the URL (`http://10.0.2.2:8080` reaches a local
+  server from the emulator). The Online screen logs in or registers (registering needs the "I am 16 or
   older" checkbox; the server refuses `ageConfirmed = false`). On Android 17 it asks for
   `ACCESS_LOCAL_NETWORK` first. Its menu has "Log out", "Account" and "Privacy policy".
   Account, privacy and password reset (milestone 3c):
@@ -508,8 +510,8 @@ the game; a human seat on a phone is played through JSON messages (`protocol/`):
     with 403 and changes nothing).
   - **Forgot password** (`ForgotPasswordScreen`, two steps): username or e-mail, then the code and
     a new password; success logs in (`POST /auth/reset` revokes every older token).
-  - **Privacy policy** (`PrivacyScreen`): the asset `app/src/main/assets/privacy_de.md`, a copy of
-    the server's `PRIVACY.md` (German, with placeholders), drawn by a small line-based renderer
+  - **Privacy policy** (`PrivacyScreen`): the asset `app/src/main/assets/privacy.md`, a copy of
+    the server's `PRIVACY.md` (short, plain English), drawn by a small line-based renderer
     (headings, quotes, lists, paragraphs). The server file is the source: change both together
     (`cmp` must find them equal). Reached from the register checkbox, the menu and the "Privacy
     policy" footer of the Online screen. It is a template, not legal advice: a lawyer must check it
@@ -602,7 +604,7 @@ the game; a human seat on a phone is played through JSON messages (`protocol/`):
     the server then sends the question again.
   - The per-round autosave is off online (the server keeps the game); "Save" still writes the
     copy to a local file.
-  - The server address must be reachable from the device: `10.0.2.2` on the emulator, the PC's
+  - A local server must be reachable from the device: `10.0.2.2` on the emulator, the PC's
     LAN address on a phone (with the server's port open in the firewall). The manual two-device
     check is `docs/online-test-checklist.md`.
 - **Milestone 3d** (profiles, history, AI limits; spec
@@ -793,7 +795,7 @@ political relationships. It also lets the player move own units freely, without 
   - battles were not part of the two-player test run;
   - public lobby games are open to every account: the spec wants a verified e-mail or Google
     sign-in first; mail delivery and confirmed addresses exist now, the rule is not enforced;
-  - the privacy policy is a German template with placeholders, bundled as a copy that must be kept
+  - the privacy policy is bundled as a copy that must be kept
     equal to the server's `PRIVACY.md` by hand;
   - chat shows the newest 50 messages of a channel's history (no paging back) plus what arrives
     live; Presence is only sent on changes, so the online dots come from the last friends list

@@ -22,6 +22,7 @@ import org.triplea.mobile.app.game.UiRequest
 import org.triplea.mobile.online.UndoRequest
 import org.triplea.mobile.online.client.GameConnection
 import org.triplea.mobile.online.client.ServerApi
+import org.triplea.mobile.protocol.ModerationNotice
 
 /**
  * A game hosted by the server. The device holds a copy (the connection's latest save) and answers
@@ -49,6 +50,8 @@ class OnlineSession(
                 if (state == GameConnection.State.CLOSED || state == GameConnection.State.UPDATE_REQUIRED) over = true
                 listener.connectionState(state, detail)
             }
+
+            override fun moderation(notice: ModerationNotice) = Social.onModerationNotice(notice)
         },
         spectate = spectating,
     )

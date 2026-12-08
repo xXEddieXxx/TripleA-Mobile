@@ -18,6 +18,9 @@ enum class OrientationMode { AUTO, LANDSCAPE, PORTRAIT }
 /** Map tile resolution; lower is faster and uses less memory on big maps. */
 enum class MapQuality(val extraSample: Int) { HIGH(1), MEDIUM(2), LOW(4) }
 
+/** The production game server; another one is set under Settings > Developer. */
+const val DEFAULT_SERVER_URL = "https://play.triplea-mobile.de"
+
 /** User preferences, the mobile counterpart of the desktop client's settings window. */
 data class Settings(
     // game
@@ -67,8 +70,10 @@ data class Settings(
     val soundOther: Boolean = true,
     /** Sound era folder override ("" = what the map or the engine default says). */
     val soundTheme: String = "",
-    /** The game server for online play; only debug builds show and use it. */
-    val serverUrl: String = "http://10.0.2.2:8080",
+    /** The game server for online play; only debug builds use it. */
+    val serverUrl: String = DEFAULT_SERVER_URL,
+    /** Settings shows the Developer section; turned on by seven taps on the version in About. */
+    val developerOptions: Boolean = false,
     // play by forum
     /** The player's own dice server email, filled into every new forum game. */
     val diceEmail: String = "",
@@ -124,7 +129,11 @@ object AppSettings {
             soundPlacement = prefs.getBoolean("soundPlacement", defaults.soundPlacement),
             soundOther = prefs.getBoolean("soundOther", defaults.soundOther),
             soundTheme = prefs.getString("soundTheme", defaults.soundTheme) ?: defaults.soundTheme,
-            serverUrl = prefs.getString("serverUrl", defaults.serverUrl) ?: defaults.serverUrl,
+            // only the Developer section can set another server; without it (also older installs that
+            // stored the emulator's http://10.0.2.2:8080) the app plays on the default one
+            serverUrl = prefs.getString("serverUrl", null)
+                ?.takeIf { prefs.getBoolean("developerOptions", false) } ?: defaults.serverUrl,
+            developerOptions = prefs.getBoolean("developerOptions", defaults.developerOptions),
             diceEmail = prefs.getString("diceEmail", defaults.diceEmail) ?: defaults.diceEmail,
             diceContacts = prefs.getString("diceContacts", "").orEmpty().split('\n').filter { it.isNotBlank() },
             checkForUpdates = prefs.getBoolean("checkForUpdates", defaults.checkForUpdates),
@@ -184,6 +193,7 @@ object AppSettings {
             putBoolean("soundOther", next.soundOther)
             putString("soundTheme", next.soundTheme)
             putString("serverUrl", next.serverUrl)
+            putBoolean("developerOptions", next.developerOptions)
             putString("diceEmail", next.diceEmail)
             putString("diceContacts", next.diceContacts.joinToString("\n"))
             putBoolean("checkForUpdates", next.checkForUpdates)
@@ -203,11 +213,17 @@ object AppSettings {
 class PrefsTokenStore(context: Context) : TokenStore {
     private val prefs = context.getSharedPreferences("online", Context.MODE_PRIVATE)
 
+    /** Bumped on every write or clear: screens and Social re-read mustRename and mutedUntil. */
+    val changes = kotlinx.coroutines.flow.MutableStateFlow(0)
+
     override var tokens: TokensDto?
         get() {
             val access = prefs.getString("accessToken", null) ?: return null
             val refresh = prefs.getString("refreshToken", null) ?: return null
-            return TokensDto(access, refresh, prefs.getLong("expiresInSeconds", 0), prefs.getString("username", null).orEmpty())
+            return TokensDto(
+                access, refresh, prefs.getLong("expiresInSeconds", 0), prefs.getString("username", null).orEmpty(),
+                prefs.getBoolean("mustRename", false), prefs.getLong("mutedUntil", 0).takeIf { it > 0 },
+            )
         }
         set(value) {
             if (value == null) return clear()
@@ -215,9 +231,15 @@ class PrefsTokenStore(context: Context) : TokenStore {
                 putString("accessToken", value.accessToken)
                 putString("refreshToken", value.refreshToken)
                 putLong("expiresInSeconds", value.expiresInSeconds)
+                putBoolean("mustRename", value.mustRename)
+                putLong("mutedUntil", value.mutedUntil ?: 0)
                 putString("username", value.username)
             }
+            changes.value++
         }
 
-    override fun clear() = prefs.edit { clear() }
+    override fun clear() {
+        prefs.edit { clear() }
+        changes.value++
+    }
 }

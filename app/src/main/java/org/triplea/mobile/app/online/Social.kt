@@ -2,6 +2,7 @@ package org.triplea.mobile.app.online
 
 import android.os.Handler
 import android.os.Looper
+import android.widget.Toast
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.concurrent.thread
 import kotlin.math.abs
@@ -17,6 +18,9 @@ import org.triplea.mobile.online.client.GameConnection
 import org.triplea.mobile.online.client.ServerApi
 import org.triplea.mobile.online.client.SocialConnection
 import org.triplea.mobile.online.client.mergeChat
+import org.triplea.mobile.online.client.withoutChat
+import org.triplea.mobile.protocol.ChatDeleted
+import org.triplea.mobile.protocol.ModerationNotice
 import org.triplea.mobile.protocol.ChatError
 import org.triplea.mobile.protocol.ChatMessage
 import org.triplea.mobile.protocol.ChatSend
@@ -76,6 +80,26 @@ object Social {
     private val _chatError = MutableStateFlow<ChatError?>(null)
     val chatError = _chatError.asStateFlow()
 
+    /** Epoch ms until which this user is muted (login answer, a mute notice); the chat input checks it against the clock. */
+    private val _mutedUntil = MutableStateFlow<Long?>(null)
+    val mutedUntil = _mutedUntil.asStateFlow()
+
+    /** The last warning or mute notice, shown once as a dialog until [dismissNotice]. */
+    private val _moderation = MutableStateFlow<ModerationNotice?>(null)
+    val moderation = _moderation.asStateFlow()
+
+    /** Takes the mute end of the stored login (a refresh may have changed or lifted it while no socket was open). */
+    fun syncMute() {
+        _mutedUntil.value = AppSettings.tokens.tokens?.mutedUntil
+    }
+
+    /** The phone's clock corrected by the server's, as far as learned. */
+    fun serverNow() = System.currentTimeMillis() + clockSkewMs
+
+    fun dismissNotice() {
+        _moderation.value = null
+    }
+
     /** Users this user blocks; their messages are hidden at once (the server stops sending new ones). */
     private val _blocked = MutableStateFlow<Set<String>>(emptySet())
     val blocked = _blocked.asStateFlow()
@@ -109,9 +133,11 @@ object Social {
     /** Opens the social socket for [server]; a no-op when it is already open for it. While [paused], [resume] opens it. */
     @Synchronized
     fun start(server: ServerApi) {
+        syncMute()
         if (api === server) return
         stop()
         api = server
+        syncMute()
         if (!paused) connect(server)
     }
 
@@ -220,11 +246,31 @@ object Social {
         _presence.value = emptyMap()
         _blocked.value = emptySet()
         _chatError.value = null
+        _mutedUntil.value = null
+        _moderation.value = null
         _clocks.value = emptyMap()
         _notices.value = emptyMap()
         clockSkewMs = 0
         _unread.value = emptyMap()
         _channels.value = null
+    }
+
+    /** A moderation notice from the social socket or a game socket (the server sends one from while offline to the first). */
+    fun onModerationNotice(message: ModerationNotice) {
+        when (message.kind) {
+            "report_closed" -> Handler(Looper.getMainLooper()).post {
+                Toast.makeText(AppServices.appContext, "Thanks, we took action", Toast.LENGTH_LONG).show()
+            }
+            "warning", "mute" -> {
+                if (message.kind == "mute") {
+                    _mutedUntil.value = message.until
+                    AppSettings.tokens.tokens?.let { AppSettings.tokens.tokens = it.copy(mutedUntil = message.until) }
+                }
+                // a mute without an end is an unmute: the input lock goes, no dialog
+                if (message.kind == "warning" || message.until != null) _moderation.value = message
+            }
+            // ban_ended: nothing to show, the next login works
+        }
     }
 
     private fun received(message: ServerMessage) {
@@ -236,6 +282,8 @@ object Social {
                 }
             }
             is ChatError -> _chatError.value = message
+            is ChatDeleted -> _chat.update { withoutChat(it, message.id) }
+            is ModerationNotice -> onModerationNotice(message)
             is Presence -> _presence.update { it + (message.username to message.online) }
             is LobbyUpdate -> {
                 if (message.game.status == "running" && !message.deleted) learnSkew(listOf(message.game))

@@ -83,6 +83,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
@@ -146,6 +151,11 @@ fun OnlineScreen(
     var username by remember { mutableStateOf(tokens.tokens?.username) }
     // back from Account after a delete: the tokens are gone, show the login form
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { username = tokens.tokens?.username }
+    // a moderator reset the name: nothing online until a new one is chosen (the rename changes username, which recomposes)
+    // observable: re-read on every token write (login, refresh, rename), not only when username changes
+    val tokenChanges by tokens.changes.collectAsState()
+    val mustRename = tokenChanges >= 0 && username != null && tokens.tokens?.mustRename == true
+    LaunchedEffect(tokenChanges) { Social.syncMute() }
     var error by remember { mutableStateOf<String?>(null) }
     val busyState = remember { mutableStateOf(false) }
     val busy by busyState
@@ -223,20 +233,22 @@ fun OnlineScreen(
     BackHandler(onBack = ::leave)
 
     // Android 17 blocks private addresses (the emulator's host, a LAN server) without this permission;
-    // the turn notifications need the other one (Android 13+). Asked together: one request at a time
+    // the turn notifications need the other one (Android 13+). Asked together: one request at a time.
+    // Local servers speak plain http, the public one https: only the former needs the permission
+    val localServer = settings.serverUrl.startsWith("http://", ignoreCase = true)
     val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted ->
         if (granted[LOCAL_NETWORK] == false) error = "Without the local network permission only public servers can be reached."
     }
     LaunchedEffect(Unit) {
         listOfNotNull(
-            LOCAL_NETWORK.takeIf { Build.VERSION.SDK_INT >= 37 },
+            LOCAL_NETWORK.takeIf { localServer && Build.VERSION.SDK_INT >= 37 },
             Manifest.permission.POST_NOTIFICATIONS.takeIf { Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU },
         ).takeIf { it.isNotEmpty() }?.let { permissions.launch(it.toTypedArray()) }
     }
     val context = LocalContext.current
-    LaunchedEffect(username, api) {
+    LaunchedEffect(username, api, mustRename) {
         val server = api.getOrNull()
-        if (username != null && server != null) Social.start(server) else Social.stop()
+        if (username != null && !mustRename && server != null) Social.start(server) else Social.stop()
         // turn notifications poll only while logged in
         if (username != null) TurnCheckWorker.start(context) else TurnCheckWorker.stop(context)
     }
@@ -247,9 +259,9 @@ fun OnlineScreen(
     }
     val pendingGame by NavArgs.pendingGame.collectAsState()
     // a tapped notification or the battle banner: opened as from the list, once logged in
-    LaunchedEffect(username, pendingGame) {
+    LaunchedEffect(username, pendingGame, mustRename) {
         val id = pendingGame ?: return@LaunchedEffect
-        if (username == null) return@LaunchedEffect
+        if (username == null || mustRename) return@LaunchedEffect // opens after the rename
         NavArgs.pendingGame.value = null
         open(id)
     }
@@ -260,8 +272,8 @@ fun OnlineScreen(
     }
     // the first run loads the lists, later ones follow FriendsChanged and a (re)connect: a burst of them waits
     // 300 ms and reloads once (a newer one cancels this effect's delay)
-    LaunchedEffect(username, lobbyVersion) {
-        if (username == null) return@LaunchedEffect
+    LaunchedEffect(username, lobbyVersion, mustRename) {
+        if (username == null || mustRename) return@LaunchedEffect
         if (lobbyVersion > 0) delay(LOBBY_RELOAD_DELAY_MS)
         reload()
     }
@@ -293,14 +305,17 @@ fun OnlineScreen(
                                 Initial(me, 32.dp, Modifier.semantics { contentDescription = "menu of $me" })
                             }
                             DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
-                                DropdownMenuItem(text = { Text("Refresh") }, enabled = !busy, onClick = { showMenu = false; reload() })
-                                DropdownMenuItem(text = { Text("Profile") }, onClick = { showMenu = false; onOpenProfile(me) })
-                                DropdownMenuItem(text = { Text("Top players") }, onClick = { showMenu = false; onOpenLeaderboard() })
-                                DropdownMenuItem(text = { Text("Account") }, onClick = { showMenu = false; onOpenAccount(null) })
-                                DropdownMenuItem(text = { Text("Privacy policy") }, onClick = { showMenu = false; onOpenPrivacy() })
-                                // online play is debug-only, so is this test trigger of the turn notification
-                                DropdownMenuItem(text = { Text("Check turns now") }, onClick = { showMenu = false; TurnCheckWorker.checkNow(context) })
-                                HorizontalDivider()
+                                // a pending rename leaves only Log out
+                                if (!mustRename) {
+                                    DropdownMenuItem(text = { Text("Refresh") }, enabled = !busy, onClick = { showMenu = false; reload() })
+                                    DropdownMenuItem(text = { Text("Profile") }, onClick = { showMenu = false; onOpenProfile(me) })
+                                    DropdownMenuItem(text = { Text("Top players") }, onClick = { showMenu = false; onOpenLeaderboard() })
+                                    DropdownMenuItem(text = { Text("Account") }, onClick = { showMenu = false; onOpenAccount(null) })
+                                    DropdownMenuItem(text = { Text("Privacy policy") }, onClick = { showMenu = false; onOpenPrivacy() })
+                                    // online play is debug-only, so is this test trigger of the turn notification
+                                    DropdownMenuItem(text = { Text("Check turns now") }, onClick = { showMenu = false; TurnCheckWorker.checkNow(context) })
+                                    HorizontalDivider()
+                                }
                                 DropdownMenuItem(text = { Text("Log out") }, enabled = !busy, onClick = {
                                     showMenu = false
                                     run(done = { Social.stop(); clearLists() }) { server ->
@@ -328,12 +343,6 @@ fun OnlineScreen(
                         contentDescription = null,
                         modifier = Modifier.height(96.dp).align(Alignment.CenterHorizontally).padding(vertical = 8.dp),
                     )
-                    Text(
-                        settings.serverUrl,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.align(Alignment.CenterHorizontally).padding(bottom = 8.dp),
-                    )
                     LoginForm(enabled = !busy, mailOn = mailOn, onOpenPrivacy = onOpenPrivacy, onForgotPassword = onForgotPassword) { name, password, email, register ->
                         // registered with an e-mail: the Account screen takes the mailed code
                         run(done = { if (email != null) onOpenAccount(email) }) { server ->
@@ -342,6 +351,10 @@ fun OnlineScreen(
                     }
                 }
                 PrivacyFooter(onOpenPrivacy)
+                return@Column
+            }
+            if (mustRename) {
+                RenameScreen(enabled = !busy) { newName -> run { it.rename(newName) } }
                 return@Column
             }
             val myTurns = games.count { isMyTurn(it, me) }
@@ -364,6 +377,7 @@ fun OnlineScreen(
     }
 
     if (username == null) return
+    ModerationDialog()
     if (showJoinByCode) {
         JoinByCodeDialog(
             find = { code ->
@@ -535,12 +549,17 @@ private fun LoginForm(
     }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Checkbox(checked = readPrivacy, onCheckedChange = { readPrivacy = it })
-        Text("I have read the ", modifier = Modifier.clickable { readPrivacy = !readPrivacy })
+        val openRules = LocalOpenRules.current
+        val linkStyle = TextLinkStyles(SpanStyle(color = MaterialTheme.colorScheme.primary, textDecoration = TextDecoration.Underline))
+        // one paragraph that wraps; the links open their screens, the rest of the text toggles the box
         Text(
-            "privacy policy",
-            color = MaterialTheme.colorScheme.primary,
-            textDecoration = TextDecoration.Underline,
-            modifier = Modifier.clickable(onClick = onOpenPrivacy),
+            buildAnnotatedString {
+                append("I accept the ")
+                withLink(LinkAnnotation.Clickable("rules", linkStyle) { openRules() }) { append("rules") }
+                append(" and the ")
+                withLink(LinkAnnotation.Clickable("privacy", linkStyle) { onOpenPrivacy() }) { append("privacy policy") }
+            },
+            modifier = Modifier.weight(1f).clickable { readPrivacy = !readPrivacy },
         )
     }
     OutlinedButton(
@@ -763,10 +782,7 @@ private fun ColumnScope.FriendsTab(
         ) {}
     }
     reporting?.let { user ->
-        TextDialog("Report $user", "Reason", "Send report", KeyboardOptions.Default, maxLength = 1000, onDismiss = { reporting = null }) { reason ->
-            reporting = null
-            change { it.report(user, reason) }
-        }
+        ReportDialog(user, "name", onDismiss = { reporting = null })
     }
 }
 

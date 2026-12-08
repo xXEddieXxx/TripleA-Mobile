@@ -115,6 +115,27 @@ class SocialConnectionTest {
     }
 
     @Test
+    fun `moderation notices and deleted messages reach the listener`() {
+        val socket = open()
+
+        socket.send(ProtocolJson.encode(org.triplea.mobile.protocol.ModerationNotice("mute", 2, "calm down", 1_800_000_000_000)))
+        socket.send(ProtocolJson.encode(org.triplea.mobile.protocol.ChatDeleted("lobby", 7)))
+
+        assertThat(List(2) { received.poll(10, TimeUnit.SECONDS) }).containsExactly(
+            org.triplea.mobile.protocol.ModerationNotice("mute", 2, "calm down", 1_800_000_000_000),
+            org.triplea.mobile.protocol.ChatDeleted("lobby", 7),
+        )
+    }
+
+    @Test
+    fun `a deleted message leaves every channel`() {
+        fun m(id: Long, channel: String) = ChatMessage(id, channel, "bob", "m$id", id)
+        val chats = mapOf("lobby" to listOf(m(1, "lobby"), m(2, "lobby")), "game:g" to listOf(m(2, "game:g")))
+
+        assertThat(withoutChat(chats, 2)).isEqualTo(mapOf("lobby" to listOf(m(1, "lobby")), "game:g" to emptyList()))
+    }
+
+    @Test
     fun `chat goes out after hello, and the socket comes back after a drop`() {
         val socket = open()
         assertThat(connection.send(ChatSend("lobby", "hello"))).isTrue()

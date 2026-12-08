@@ -288,12 +288,12 @@ fun ForgotPasswordScreen(onBack: () -> Unit, onLoggedIn: () -> Unit) {
     }
 }
 
-/** The bundled privacy policy (German, the server's PRIVACY.md), with an English title. */
+/** The bundled privacy policy, a copy of the server's PRIVACY.md. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PrivacyScreen(onBack: () -> Unit) {
     val context = LocalContext.current
-    val blocks = remember { markdownBlocks(context.assets.open("privacy_de.md").bufferedReader().use { it.readText() }) }
+    val blocks = remember { markdownBlocks(context.assets.open("privacy.md").bufferedReader().use { it.readText() }) }
     Scaffold(
         topBar = {
             TopAppBar(
@@ -303,7 +303,6 @@ fun PrivacyScreen(onBack: () -> Unit) {
         },
     ) { padding ->
         LazyColumn(Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            item { Text("The privacy policy is in German.", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp)) }
             items(blocks) { (kind, text) ->
                 when (kind) {
                     '1' -> Text(text, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(top = 8.dp))

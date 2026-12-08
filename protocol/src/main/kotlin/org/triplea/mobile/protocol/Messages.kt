@@ -193,3 +193,13 @@ data class DefenderNotice(val gameId: String, val questionId: Long, val nation: 
 @Serializable
 @SerialName("defender_notice_closed")
 data class DefenderNoticeClosed(val gameId: String, val questionId: Long) : ServerMessage
+
+/** v4: a moderator's decision about the user: [kind] is `warning`, `mute`, `ban_ended` or `report_closed` (deliberately not the action names of [ModActionDto]); [rule] the rule number, [until] epoch ms of a mute. */
+@Serializable
+@SerialName("moderation_notice")
+data class ModerationNotice(val kind: String, val rule: Int? = null, val note: String? = null, val until: Long? = null) : ServerMessage
+
+/** v4: chat message [id] of [channel] was removed by a moderator; the app drops it. */
+@Serializable
+@SerialName("chat_deleted")
+data class ChatDeleted(val channel: String, val id: Long) : ServerMessage

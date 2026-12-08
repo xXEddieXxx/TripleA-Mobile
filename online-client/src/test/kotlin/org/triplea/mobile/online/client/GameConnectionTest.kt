@@ -37,6 +37,7 @@ import org.triplea.mobile.online.UndoRequest
 import org.triplea.mobile.protocol.Answer
 import org.triplea.mobile.protocol.Ask
 import org.triplea.mobile.protocol.ClientMessage
+import org.triplea.mobile.protocol.ModerationNotice
 import org.triplea.mobile.protocol.Clock
 import org.triplea.mobile.protocol.DefenderNoticeClosed
 import org.triplea.mobile.protocol.ENGINE_BASE_TAG
@@ -80,6 +81,7 @@ class GameConnectionTest {
     private lateinit var connection: GameConnection
     private lateinit var spectator: () -> GameConnection
     private val saveQueries = LinkedBlockingQueue<String>()
+    private val notices = LinkedBlockingQueue<ModerationNotice>()
 
     @BeforeEach
     fun start() {
@@ -123,6 +125,10 @@ class GameConnectionTest {
             override fun connectionState(state: GameConnection.State, detail: String?) {
                 states += state to detail
             }
+
+            override fun moderation(notice: ModerationNotice) {
+                notices += notice
+            }
         }
         val api = ServerApi(server.url("/").toString(), store)
         connection = GameConnection(api, "g1", ui, object : GameEventListener {}, listener, backoff = { backoffs += it; backoffSeconds(it) })
@@ -146,6 +152,18 @@ class GameConnectionTest {
         assertThat(copies.poll(20, TimeUnit.SECONDS)).isEqualTo(3)
         assertThat(connection.data!!.playerList.getPlayerId("Russians")).isNotNull
         assertThat(copies).isEmpty()
+    }
+
+    @Test
+    fun `a moderation notice on the game socket reaches the listener`() {
+        // the server sends a notice from while the player was offline to the first socket after its Hello, which may be this one
+        val socket = open()
+
+        socket.sendMessage(ModerationNotice("warning", 2, "be nice", null))
+        socket.sendMessage(ModerationNotice("mute"))
+
+        assertThat(notices.poll(10, TimeUnit.SECONDS)).isEqualTo(ModerationNotice("warning", 2, "be nice", null))
+        assertThat(notices.poll(10, TimeUnit.SECONDS)).isEqualTo(ModerationNotice("mute"))
     }
 
     @Test

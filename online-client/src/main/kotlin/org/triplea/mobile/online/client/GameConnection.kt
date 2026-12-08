@@ -42,6 +42,7 @@ import org.triplea.mobile.protocol.GameEvent
 import org.triplea.mobile.protocol.GameVersion
 import org.triplea.mobile.protocol.Hello
 import org.triplea.mobile.protocol.LobbyUpdate
+import org.triplea.mobile.protocol.ModerationNotice
 import org.triplea.mobile.protocol.Notice
 import org.triplea.mobile.protocol.PROTOCOL_VERSION
 import org.triplea.mobile.protocol.PlaceableQuery
@@ -94,6 +95,12 @@ class GameConnection(
          * OkHttp thread or the reconnect thread.
          */
         fun questionExpired() = Unit
+
+        /**
+         * A warning or mute came on this socket: the server sends one given while the player was offline to whichever socket
+         * says Hello first. Hand it to the social side. On an OkHttp thread.
+         */
+        fun moderation(notice: ModerationNotice) = Unit
     }
 
     enum class State { CONNECTING, CONNECTED, RECONNECTING, UPDATE_REQUIRED, CLOSED }
@@ -274,6 +281,10 @@ class GameConnection(
                 if (message.gameId == gameId) noticeClosed(message.questionId)
                 return
             }
+            if (message is ModerationNotice) {
+                listener.moderation(message)
+                return
+            }
             if (!ours(message)) return
             if (message is Question) synchronized(expiryLock) { closedNotices -= message.id }
             when (message) {
@@ -324,7 +335,9 @@ class GameConnection(
             is GameEvent -> message.gameId == gameId
             is WatchRefused -> message.gameId == gameId
             // the SocialConnection handles these; queued here they would wait behind an open question
-            is LobbyUpdate, is Presence, is ChatMessage, is ChatError, is FriendsChanged, is DefenderNotice -> false
+            is LobbyUpdate, is Presence, is ChatMessage, is ChatError, is FriendsChanged, is DefenderNotice,
+            is org.triplea.mobile.protocol.ChatDeleted,
+            -> false
             else -> true
         }
 

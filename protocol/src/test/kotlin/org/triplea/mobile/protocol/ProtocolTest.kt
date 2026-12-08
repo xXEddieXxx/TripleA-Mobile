@@ -55,6 +55,20 @@ class ProtocolTest {
     }
 
     @Test
+    fun preV4BodiesDecodeWithDefaults() {
+        val tokens = ProtocolJson.json.decodeFromString(
+            TokensDto.serializer(),
+            """{"accessToken":"a","refreshToken":"r","expiresInSeconds":900,"username":"alice"}""",
+        )
+        assertThat(tokens.mustRename).isFalse()
+        assertThat(tokens.mutedUntil).isNull()
+        val report = ProtocolJson.json.decodeFromString(ReportRequest.serializer(), """{"username":"bob","reason":"x","chatMessageId":4}""")
+        assertThat(report.category).isEqualTo("other")
+        assertThat(report.target).isEqualTo("message")
+        assertThat(report.gameId).isNull()
+    }
+
+    @Test
     fun oversizedMessagesAreRefused() {
         val tooLong = ProtocolJson.encode(Answer(1, Reply.Units(List(2000) { "x".repeat(36) })))
         assertThat(tooLong.length).isGreaterThan(MAX_MESSAGE_CHARS)

@@ -26,6 +26,9 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -34,6 +37,7 @@ import androidx.compose.ui.window.DialogProperties
 import kotlin.math.roundToInt
 import androidx.compose.material3.OutlinedTextField
 import org.triplea.mobile.app.AppSettings
+import org.triplea.mobile.app.DEFAULT_SERVER_URL
 import org.triplea.mobile.app.BuildConfig
 import org.triplea.mobile.app.ThemeMode
 import org.triplea.mobile.app.OrientationMode
@@ -289,12 +293,19 @@ private fun SettingsContent(modifier: Modifier = Modifier) {
             "Prevents the display from sleeping while the game screen is open.",
             settings.keepScreenOn,
         ) { v -> AppSettings.update { it.copy(keepScreenOn = v) } }
-        if (BuildConfig.DEBUG) {
-            Section("Online (debug builds)")
+        if (BuildConfig.DEBUG && settings.developerOptions) {
+            Section("Developer")
+            // kept apart from the stored URL: switching off must not jump back on while the field still holds the default
+            var customServer by remember { mutableStateOf(settings.serverUrl != DEFAULT_SERVER_URL) }
+            SwitchRow("Default server", "Play online on the TripleA Mobile server.", !customServer) { v ->
+                customServer = !v
+                if (v) AppSettings.update { it.copy(serverUrl = DEFAULT_SERVER_URL) }
+            }
             OutlinedTextField(
                 value = settings.serverUrl,
                 onValueChange = { v -> AppSettings.update { it.copy(serverUrl = v.trim()) } },
                 label = { Text("Server URL") },
+                enabled = customServer,
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
             )

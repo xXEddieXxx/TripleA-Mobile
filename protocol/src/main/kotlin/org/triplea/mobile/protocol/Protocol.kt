@@ -6,7 +6,7 @@ import kotlinx.serialization.json.Json
  * Bump on every change to the messages that the other side cannot read. ProtocolTest fails until
  * the golden file of the new version exists.
  */
-const val PROTOCOL_VERSION = 3
+const val PROTOCOL_VERSION = 4
 
 /** The desktop TripleA tag both engines are based on; saves only travel between equal tags. */
 const val ENGINE_BASE_TAG = "2026-10.16.15815"

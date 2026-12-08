@@ -58,6 +58,8 @@ import org.triplea.mobile.app.ui.OnlineScreen
 import org.triplea.mobile.app.ui.AccountScreen
 import org.triplea.mobile.app.ui.ForgotPasswordScreen
 import org.triplea.mobile.app.ui.PrivacyScreen
+import org.triplea.mobile.app.ui.LocalOpenRules
+import org.triplea.mobile.app.ui.RulesScreen
 import org.triplea.mobile.app.ui.OnlineSetupScreen
 import org.triplea.mobile.app.ui.LeaderboardScreen
 import org.triplea.mobile.app.ui.ProfileScreen
@@ -267,7 +269,9 @@ private fun AppNavigation() {
     Column(Modifier.fillMaxSize()) {
         // "Decide now" takes the notification tap's path, with its "Leave this game to decide?" in a local game
         if (bannerNotices.isNotEmpty()) DefenderBanner(bannerNotices) { NavArgs.pendingGame.value = it }
-        AppRoutes(navController, Modifier.weight(1f).then(if (bannerNotices.isNotEmpty()) Modifier.consumeWindowInsets(WindowInsets.statusBars) else Modifier))
+        CompositionLocalProvider(LocalOpenRules provides { navController.navigate("rules") }) {
+            AppRoutes(navController, Modifier.weight(1f).then(if (bannerNotices.isNotEmpty()) Modifier.consumeWindowInsets(WindowInsets.statusBars) else Modifier))
+        }
     }
 }
 
@@ -328,6 +332,9 @@ private fun AppRoutes(navController: NavHostController, modifier: Modifier) {
         }
         composable("privacy") {
             PrivacyScreen(onBack = { navController.popBackStack() })
+        }
+        composable("rules") {
+            RulesScreen(onBack = { navController.popBackStack() })
         }
         composable("forgotPassword") {
             // logged in: back to the online lists, which read the new tokens

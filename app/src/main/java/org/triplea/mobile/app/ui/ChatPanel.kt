@@ -24,6 +24,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -38,12 +39,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.foundation.clickable
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.triplea.mobile.app.AppSettings
 import org.triplea.mobile.app.online.Social
 import org.triplea.mobile.protocol.ChatMessage
 
@@ -69,7 +74,19 @@ fun ChatPanel(
     var error by remember { mutableStateOf<String?>(null) }
     var info by remember { mutableStateOf<String?>(null) }
     var chosen by remember { mutableStateOf<ChatMessage?>(null) }
+    var reported by remember { mutableStateOf<ChatMessage?>(null) }
     val listState = rememberLazyListState()
+    // muted: the input is off until the time passes; no server call needed to lift it
+    val mutedUntil by Social.mutedUntil.collectAsState()
+    var now by remember { mutableStateOf(Social.serverNow()) }
+    // a token refresh may have changed the mute: take it again
+    val tokenChanges by AppSettings.tokens.changes.collectAsState()
+    LaunchedEffect(tokenChanges) { Social.syncMute() }
+    LaunchedEffect(mutedUntil) {
+        mutedUntil?.let { delay((it - Social.serverNow()).coerceAtLeast(0)) }
+        now = Social.serverNow()
+    }
+    val mutedText = mutedUntil?.takeIf { it > now }?.let { "You are muted until ${formatLocal(it)}" }
 
     /** Runs a blocking server call off the main thread; a failure becomes the error line, success shows [done] if given. */
     fun call(done: String? = null, block: () -> kotlin.Unit) {
@@ -105,55 +122,52 @@ fun ChatPanel(
         info?.let { Text(it, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall) }
         if (quick.isNotEmpty()) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                quick.forEach { line -> AssistChip(onClick = { send(line) }, label = { Text(line) }) }
+                quick.forEach { line -> AssistChip(onClick = { send(line) }, enabled = mutedText == null, label = { Text(line) }) }
             }
         }
+        Text(
+            "Rules",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textDecoration = TextDecoration.Underline,
+            modifier = Modifier.align(Alignment.End).minimumInteractiveComponentSize().clickable(onClick = LocalOpenRules.current),
+        )
         Row(verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(
                 text,
                 { text = it.take(MAX_CHAT_CHARS) },
-                placeholder = { Text("Message") },
+                placeholder = { Text(mutedText ?: "Message") },
+                enabled = mutedText == null,
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                 keyboardActions = KeyboardActions(onSend = { send(text) }),
                 modifier = Modifier.weight(1f),
             )
-            IconButton(onClick = { send(text) }, enabled = text.isNotBlank()) {
+            IconButton(onClick = { send(text) }, enabled = text.isNotBlank() && mutedText == null) {
                 Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "send")
             }
         }
     }
 
     chosen?.let { message ->
-        var reporting by remember(message) { mutableStateOf(false) }
-        var reason by remember(message) { mutableStateOf("") }
         AppDialog(
             title = message.username,
             subtitle = message.text,
             onDismiss = { chosen = null },
-            buttons = {
-                TextButton(onClick = { chosen = null }) { Text("Cancel") }
-                if (reporting) {
-                    Button(enabled = reason.isNotBlank(), onClick = {
-                        chosen = null
-                        call("Report sent") { Social.requireApi().report(message.username, reason.trim().take(1000), message.id) }
-                    }) { Text("Send report") }
-                }
-            },
+            buttons = { TextButton(onClick = { chosen = null }) { Text("Cancel") } },
         ) {
             Column(Modifier.padding(horizontal = 20.dp)) {
-                if (reporting) {
-                    OutlinedTextField(reason, { reason = it.take(1000) }, label = { Text("Reason") }, modifier = Modifier.fillMaxWidth())
-                } else {
-                    onOpenProfile?.let { open -> TextButton(onClick = { chosen = null; open(message.username) }) { Text("Profile") } }
-                    TextButton(onClick = {
-                        chosen = null
-                        call { Social.requireApi().block(message.username); Social.loadBlocks() }
-                    }) { Text("Block user") }
-                    TextButton(onClick = { reporting = true }) { Text("Report") }
-                }
+                onOpenProfile?.let { open -> TextButton(onClick = { chosen = null; open(message.username) }) { Text("Profile") } }
+                TextButton(onClick = {
+                    chosen = null
+                    call { Social.requireApi().block(message.username); Social.loadBlocks() }
+                }) { Text("Block user") }
+                TextButton(onClick = { reported = message; chosen = null }) { Text("Report") }
             }
         }
+    }
+    reported?.let { message ->
+        ReportDialog(message.username, "message", chatMessageId = message.id, onDismiss = { reported = null })
     }
 }
 
@@ -213,6 +227,8 @@ private fun ChatBubble(message: ChatMessage, mine: Boolean, first: Boolean, onLo
         }
     }
 }
+
+internal fun formatLocal(epochMs: Long): String = DateFormat.format("d MMM yyyy HH:mm", epochMs).toString()
 
 private const val MAX_CHAT_CHARS = 500
 

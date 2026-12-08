@@ -190,7 +190,7 @@ curl -s localhost:8025/api/v1/messages | python -c "import json,sys; [print(m['T
 4. Menu > Log out. "Forgot password?": the e-mail (or username), "Send code"; a new mail arrives.
    Type its code and a new password, "Set password and log in": the Games tab shows, logged in.
    An unknown username gives the same answer and no mail.
-5. Menu > Privacy policy and the footer link: the German text with headings and bullet lists.
+5. Menu > Privacy policy and the footer link: the English text with headings and bullet lists.
 6. Account > Delete account with the password: back at the login form.
 
 Afterwards: `docker compose stop mailpit && docker compose rm -f mailpit`.

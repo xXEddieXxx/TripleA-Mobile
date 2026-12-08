@@ -39,6 +39,7 @@ import org.triplea.mobile.protocol.ProtocolJson
 import org.triplea.mobile.protocol.RefreshRequest
 import org.triplea.mobile.protocol.ReadyRequest
 import org.triplea.mobile.protocol.RegisterRequest
+import org.triplea.mobile.protocol.RenameRequest
 import org.triplea.mobile.protocol.SeatUpdateRequest
 import org.triplea.mobile.protocol.ReportRequest
 import org.triplea.mobile.protocol.ResetPasswordRequest
@@ -94,6 +95,19 @@ class ServerApi(baseUrl: String, private val tokens: TokenStore, internal val cl
         store(call(post("/auth/login", LoginRequest.serializer(), LoginRequest(username, password)), TokensDto.serializer()))
 
     fun logout() = tokens.clear()
+
+    /** The forced rename after a moderator reset the name (v4); 400 for an invalid, 409 for a taken name. The login stays, under the new name. */
+    fun rename(username: String) {
+        try {
+            done { put("/account/username", RenameRequest.serializer(), RenameRequest(username)) }
+        } catch (e: ServerException) {
+            // 403: no rename is ordered any more (done on another device); do not trap the user
+            if (e.status != 403) throw e
+            tokens.tokens = tokens.tokens?.copy(mustRename = false)
+            return
+        }
+        tokens.tokens = tokens.tokens?.copy(username = username, mustRename = false)
+    }
 
 
     fun games(): List<GameInfoDto> = authed(ListSerializer(GameInfoDto.serializer())) { get("/games") }
@@ -189,8 +203,14 @@ class ServerApi(baseUrl: String, private val tokens: TokenStore, internal val cl
 
     fun unblock(username: String) = done { get("/blocks/$username").delete() }
 
-    fun report(username: String, reason: String, chatMessageId: Long? = null) =
-        done { post("/reports", ReportRequest.serializer(), ReportRequest(username, reason, chatMessageId)) }
+    fun report(
+        username: String,
+        reason: String,
+        chatMessageId: Long? = null,
+        category: String = "other",
+        target: String = "message",
+        gameId: String? = null,
+    ) = done { post("/reports", ReportRequest.serializer(), ReportRequest(username, reason, chatMessageId, category, target, gameId)) }
 
     /** Recent chat history of [channel] (`lobby`, `game:<id>` or `dm:<a>:<b>`), newest first. */
     fun chat(channel: String): List<ChatMessage> = authed(ListSerializer(ChatMessage.serializer())) { get("/chat/$channel") }

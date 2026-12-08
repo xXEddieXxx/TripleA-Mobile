@@ -378,6 +378,8 @@ fun GameScreen(onQuit: () -> kotlin.Unit, onOpenForum: (GameThread) -> kotlin.Un
     var showOrders by remember { mutableStateOf(false) }
     var showVacation by remember { mutableStateOf(false) }
     var showResign by remember { mutableStateOf(false) }
+    var reportGame by remember { mutableStateOf(false) }
+    var reportedPlayer by remember { mutableStateOf<String?>(null) }
     val me = AppSettings.tokens.tokens?.username.orEmpty()
     // a spectator has no seat: no game info, clocks, orders or vacation, and its own chat channel
     val spectating = (session as? OnlineSession)?.spectating == true
@@ -395,6 +397,8 @@ fun GameScreen(onQuit: () -> kotlin.Unit, onOpenForum: (GameThread) -> kotlin.Un
         }
     }
     // the AI plays a seat of mine whose clock ran out, until I am back
+    // the other humans of the game, whom a game report can name
+    val opponents = onlineInfo?.seats?.mapNotNull { it.username?.takeIf { u -> u != me } }?.distinct().orEmpty()
     val aiSeats = onlineInfo?.seats?.filter { it.username == me && it.kind != "HUMAN" }.orEmpty()
     val takenOver = aiSeats.isNotEmpty()
     // a resignation is for good: no "I'm back"
@@ -1198,6 +1202,7 @@ fun GameScreen(onQuit: () -> kotlin.Unit, onOpenForum: (GameThread) -> kotlin.Un
                         DropdownMenuItem(text = { Text("Vacation") }, onClick = { showMenu = false; showVacation = true })
                     }
                     // needs the seats and teams: the dialog tells what giving up does to the team
+                    if (opponents.isNotEmpty()) DropdownMenuItem(text = { Text("Report game") }, onClick = { showMenu = false; reportGame = true })
                     if (onlineInfo != null && !resigned) DropdownMenuItem(text = { Text("Give up") }, onClick = { showMenu = false; showResign = true })
                 }
                 DropdownMenuItem(text = { Text("Battle calculator") }, onClick = { showMenu = false; showCalc = true })
@@ -1710,6 +1715,22 @@ fun GameScreen(onQuit: () -> kotlin.Unit, onOpenForum: (GameThread) -> kotlin.Un
     }
     if (showOrders && session is OnlineSession) StandingOrdersSheet(session) { showOrders = false }
     if (showVacation && session is OnlineSession) VacationDialog(session) { showVacation = false }
+    if (reportGame && session is OnlineSession) {
+        val chosen = reportedPlayer ?: opponents.singleOrNull()
+        if (chosen != null) {
+            ReportDialog(chosen, "game", gameId = session.gameId, onDismiss = { reportGame = false; reportedPlayer = null })
+        } else {
+            AppDialog(
+                title = "Report which player?",
+                onDismiss = { reportGame = false },
+                buttons = { TextButton(onClick = { reportGame = false }) { Text("Cancel") } },
+            ) {
+                Column(Modifier.padding(horizontal = 20.dp)) {
+                    opponents.forEach { TextButton(onClick = { reportedPlayer = it }) { Text(it) } }
+                }
+            }
+        }
+    }
     if (showResign && session is OnlineSession) {
         ResignDialog(session, onlineInfo, me, onDismiss = { showResign = false }) {
             showResign = false

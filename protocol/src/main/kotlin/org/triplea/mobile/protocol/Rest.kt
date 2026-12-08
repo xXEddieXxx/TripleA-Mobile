@@ -14,8 +14,23 @@ data class LoginRequest(val username: String, val password: String)
 @Serializable
 data class RefreshRequest(val refreshToken: String)
 
+/**
+ * [mustRename] (v4): the moderators ordered a new name; the app asks for one (`PUT /account/username`) before anything
+ * else. [mutedUntil] (v4): epoch ms until which the user may not chat, null when not muted.
+ */
 @Serializable
-data class TokensDto(val accessToken: String, val refreshToken: String, val expiresInSeconds: Long, val username: String)
+data class TokensDto(
+    val accessToken: String,
+    val refreshToken: String,
+    val expiresInSeconds: Long,
+    val username: String,
+    val mustRename: Boolean = false,
+    val mutedUntil: Long? = null,
+)
+
+/** v4, `PUT /account/username`: the new name of a user who must rename. */
+@Serializable
+data class RenameRequest(val username: String)
 
 /** A game of an installed map; [nations] in the game's player order. */
 @Serializable
@@ -230,9 +245,20 @@ data class FriendRequest(val username: String)
 @Serializable
 data class BlockRequest(val username: String)
 
-/** [reason] 1 to 1000 characters; [chatMessageId] when a chat message is reported. */
+/**
+ * [reason] is optional text, 0 to 1000 characters; [chatMessageId] when a chat message is reported. v4: [category] is
+ * `harassment`, `spam`, `name`, `cheating` or `other`; [target] is `message`, `name`, `status`, `game_name` or `game`;
+ * [gameId] for a report about a game.
+ */
 @Serializable
-data class ReportRequest(val username: String, val reason: String, val chatMessageId: Long? = null)
+data class ReportRequest(
+    val username: String,
+    val reason: String = "",
+    val chatMessageId: Long? = null,
+    val category: String = "other",
+    val target: String = "message",
+    val gameId: String? = null,
+)
 
 @Serializable
 data class DeleteAccountRequest(val password: String)
@@ -362,3 +388,71 @@ data class LeaderboardDto(val entries: List<LeaderboardEntryDto>)
 /** One player of [LeaderboardDto]; [icon] as in [ProfileDto]. */
 @Serializable
 data class LeaderboardEntryDto(val username: String, val icon: String, val rating: Int, val ratedGames: Int)
+
+/** v4, `/mod/api/reports`: a report with its [evidence] (chat lines around it), [gameEvidence] and the earlier sanctions of the reported user. [reported] is null when the account is gone. */
+@Serializable
+data class ModReportDto(
+    val id: Long,
+    val category: String,
+    val target: String,
+    val reporter: String? = null,
+    val reported: String? = null,
+    val reason: String = "",
+    val status: String,
+    val createdAt: Long,
+    val evidence: List<EvidenceLineDto> = emptyList(),
+    val gameEvidence: GameEvidenceDto? = null,
+    val reportedSanctions: List<ModActionDto> = emptyList(),
+)
+
+/** v4: one chat line of [ModReportDto.evidence]; [reported] marks the message that was reported. */
+@Serializable
+data class EvidenceLineDto(val id: Long, val username: String, val text: String, val sentAt: Long, val reported: Boolean = false)
+
+/** v4: the game behind a report: the players of each seat and the recent [events]. */
+@Serializable
+data class GameEvidenceDto(val seats: List<String> = emptyList(), val events: List<String> = emptyList())
+
+/**
+ * v4: an action of [moderator] against [target] (null when the account is gone). [action] is `warn`, `mute`, `unmute`, `ban`,
+ * `unban`, `delete_message`, `reset_name`, `clear_status` or `clear_game_name` (also the vocabulary of [ModActionRequest.action]).
+ */
+@Serializable
+data class ModActionDto(
+    val id: Long,
+    val moderator: String? = null,
+    val target: String? = null,
+    val action: String,
+    val rule: Int? = null,
+    val note: String? = null,
+    val until: Long? = null,
+    val createdAt: Long,
+)
+
+/** v4, `POST /mod/api/...`: a moderator's action ([action] as in [ModActionDto]); [minutes] for timed sanctions, the ids tie it to a report, chat message or game. */
+@Serializable
+data class ModActionRequest(
+    val action: String,
+    val rule: Int? = null,
+    val note: String? = null,
+    val minutes: Long? = null,
+    val reportId: Long? = null,
+    val chatMessageId: Long? = null,
+    val gameId: String? = null,
+)
+
+/** v4, `/mod/api` role change: [role] is `player`, `moderator` or `owner`. */
+@Serializable
+data class RoleRequest(val role: String)
+
+/** v4, `/mod/api/players`: a user as the moderators see them. */
+@Serializable
+data class ModPlayerDto(
+    val username: String,
+    val role: String,
+    val mutedUntil: Long? = null,
+    val bannedUntil: Long? = null,
+    val banned: Boolean = false,
+    val reports: Int = 0,
+    val sanctions: List<ModActionDto> = emptyList(),
+)

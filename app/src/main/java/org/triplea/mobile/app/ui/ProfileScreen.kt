@@ -176,6 +176,8 @@ fun ProfileScreen(username: String, onBack: () -> kotlin.Unit, onOpenGame: () ->
     var icon by remember { mutableStateOf("") }
     var status by remember { mutableStateOf("") }
     var editing by remember { mutableStateOf(false) }
+    var reportingUser by remember { mutableStateOf(false) }
+    if (reportingUser) ReportDialog(username, "name", onDismiss = { reportingUser = false })
     val icons = remember { context.assets.open("profile-icons.txt").bufferedReader().readLines().filter { it.isNotBlank() } }
     val previews = rememberMapPreviews()
     val snackbar = remember { SnackbarHostState() }
@@ -215,6 +217,9 @@ fun ProfileScreen(username: String, onBack: () -> kotlin.Unit, onOpenGame: () ->
                     if (shown.status.isNotEmpty()) {
                         Text(shown.status, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
+                }
+                if (!own) {
+                    IconButton(onClick = { reportingUser = true }) { Icon(Icons.Filled.Flag, contentDescription = "report") }
                 }
                 if (own) {
                     IconButton(onClick = { editing = !editing }) {

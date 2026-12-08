@@ -8,7 +8,9 @@ import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import org.slf4j.LoggerFactory
+import org.triplea.mobile.protocol.ChatDeleted
 import org.triplea.mobile.protocol.ChatError
+import org.triplea.mobile.protocol.ModerationNotice
 import org.triplea.mobile.protocol.ChatMessage
 import org.triplea.mobile.protocol.ChatSend
 import org.triplea.mobile.protocol.Clock
@@ -162,7 +164,9 @@ class SocialConnection(
                 return
             }
             when (message) {
-                is ChatMessage, is ChatError, is Presence, is LobbyUpdate, is Clock, is FriendsChanged, is DefenderNotice, is DefenderNoticeClosed -> onMessage(message)
+                is ChatMessage, is ChatError, is Presence, is LobbyUpdate, is Clock, is FriendsChanged, is DefenderNotice, is DefenderNoticeClosed,
+                is ModerationNotice, is ChatDeleted,
+                -> onMessage(message)
                 is UpdateRequired -> stop("Please update the app")
                 else -> {} // game messages: the game's own socket handles them
             }
@@ -181,6 +185,10 @@ class SocialConnection(
         val log = LoggerFactory.getLogger(SocialConnection::class.java)
     }
 }
+
+/** [chats] without message [id] in every channel (a moderator deleted it). */
+fun withoutChat(chats: Map<String, List<ChatMessage>>, id: Long): Map<String, List<ChatMessage>> =
+    chats.mapValues { (_, list) -> list.filter { it.id != id } }
 
 /** [old] plus [new] without duplicates, sorted by id (the server may deliver ids out of order), the newest [max]. */
 fun mergeChat(old: List<ChatMessage>, new: List<ChatMessage>, max: Int): List<ChatMessage> =

@@ -101,6 +101,9 @@ internal object Samples {
             DefenderNotice("g1", 42, "Italians", "casualties", deadline = 1_800_000_060_000),
             DefenderNotice("g1", 43, "Italians", "offer"),
             DefenderNoticeClosed("g1", 42),
+            ModerationNotice("warning", rule = 2, note = "Please stay polite"),
+            ModerationNotice("mute", until = 1_800_000_600_000),
+            ChatDeleted("lobby", 42),
         ) +
             asks.mapIndexed { i, ask -> Question(i + 1L, "g1", "Russians", 7, ask, deadline = if (i == 0) 1_800_000_000_000 else null) } +
             notes.map { Notice("g1", "Russians", 7, it) } +
@@ -140,6 +143,26 @@ internal object Samples {
         RestSample(FriendRequest.serializer(), FriendRequest("bob")),
         RestSample(BlockRequest.serializer(), BlockRequest("bob")),
         RestSample(ReportRequest.serializer(), ReportRequest("bob", "Insults in chat", chatMessageId = 42)),
+        RestSample(
+            ReportRequest.serializer(),
+            ReportRequest("bob", category = "cheating", target = "game", gameId = "Ab3dEf6hIj9k"),
+        ),
+        RestSample(TokensDto.serializer(), TokensDto("acc3ss", "r3fr3sh", 900, "alice", mustRename = true, mutedUntil = 1_800_000_600_000)),
+        RestSample(RenameRequest.serializer(), RenameRequest("alice2")),
+        RestSample(ModReportDto.serializer(), modReport),
+        RestSample(EvidenceLineDto.serializer(), EvidenceLineDto(42, "bob", "insult", 1_800_000_000_000, reported = true)),
+        RestSample(GameEvidenceDto.serializer(), GameEvidenceDto(listOf("Russians: alice"), listOf("alice moved 3 units"))),
+        RestSample(ModActionDto.serializer(), modAction),
+        RestSample(
+            ModActionRequest.serializer(),
+            ModActionRequest("mute", rule = 2, note = "spam", minutes = 60, reportId = 7, chatMessageId = 42, gameId = "Ab3dEf6hIj9k"),
+        ),
+        RestSample(ModActionRequest.serializer(), ModActionRequest("unban")),
+        RestSample(RoleRequest.serializer(), RoleRequest("moderator")),
+        RestSample(
+            ModPlayerDto.serializer(),
+            ModPlayerDto("bob", "player", mutedUntil = 1_800_000_600_000, bannedUntil = null, banned = false, reports = 2, sanctions = listOf(modAction)),
+        ),
         RestSample(DeleteAccountRequest.serializer(), DeleteAccountRequest("password123")),
         RestSample(ChatMessage.serializer(), ChatMessage(42, "game:Ab3dEf6hIj9k", "deleted user", "gg", 1_800_000_000_000)),
         RestSample(TimeControlDto.serializer(), blitz),
@@ -229,6 +252,15 @@ internal object Samples {
             ),
         ),
     )
+
+    private val modAction get() = ModActionDto(9, "mod", "bob", "mute", 2, "spam", 1_800_000_600_000, 1_800_000_000_000)
+    private val modReport
+        get() = ModReportDto(
+            7, "harassment", "message", "alice", "bob", "rude", "open", 1_800_000_000_000,
+            evidence = listOf(EvidenceLineDto(42, "bob", "insult", 1_800_000_000_000, reported = true)),
+            gameEvidence = GameEvidenceDto(listOf("Russians: alice"), listOf("alice moved 3 units")),
+            reportedSanctions = listOf(modAction),
+        )
 
     private val blitz get() = TimeControlDto("blitz", 300_000, incrementMs = 5_000)
 

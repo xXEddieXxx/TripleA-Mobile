@@ -39,6 +39,32 @@ class ServerApiTest {
     }
 
     @Test
+    fun `a forced rename sends the new name and clears the flag, keeping the login`() {
+        store.tokens = TokensDto("a1", "r1", 900, "player-7", mustRename = true)
+        server.enqueue(MockResponse.Builder().code(204).build())
+        server.enqueue(json(409, """{"error":"Username is taken"}"""))
+
+        api.rename("alice")
+        assertThat(store.tokens).isEqualTo(TokensDto("a1", "r1", 900, "alice"))
+        val request = server.takeRequest()
+        assertThat(request.method).isEqualTo("PUT")
+        assertThat(request.url.encodedPath).isEqualTo("/account/username")
+        assertThat(request.body!!.utf8()).isEqualTo("""{"username":"alice"}""")
+        assertThatThrownBy { api.rename("bob") }.hasMessage("Username is taken")
+        assertThat(store.tokens!!.username).isEqualTo("alice")
+    }
+
+    @Test
+    fun `a rename refused as not ordered clears the flag and continues`() {
+        store.tokens = TokensDto("a1", "r1", 900, "player-7", mustRename = true)
+        server.enqueue(json(403, """{"error":"No new name was ordered"}"""))
+
+        api.rename("alice")
+
+        assertThat(store.tokens).isEqualTo(TokensDto("a1", "r1", 900, "player-7"))
+    }
+
+    @Test
     fun `a game is looked up by its invite code, which stays one path segment`() {
         store.tokens = TokensDto("a1", "r1", 900, "alice")
         server.enqueue(json(200, """{"id":"g1","mapName":"minimap","gameName":"Minimap","status":"lobby","seats":[{"nation":"Italians","kind":"OPEN"}],"version":0,"round":0,"step":null,"currentPlayer":null}"""))
@@ -278,7 +304,7 @@ class ServerApiTest {
         api.unblock("carol")
         assertThat(api.blocks()).containsExactly("carol")
         assertThat(api.chat("game:g1").single().text).isEqualTo("gl")
-        api.report("bob", "spam", 7)
+        api.report("bob", "spam", 7, category = "spam", target = "game", gameId = "g1")
         api.markRead("dm:1:2", 9)
 
         server.takeRequest()
@@ -289,7 +315,7 @@ class ServerApiTest {
         server.takeRequest().let { assertThat(it.method to it.url.encodedPath).isEqualTo("DELETE" to "/blocks/carol") }
         server.takeRequest()
         server.takeRequest().let { assertThat(it.url.encodedPath).isEqualTo("/chat/game:g1") }
-        server.takeRequest().let { assertThat(it.body!!.utf8()).isEqualTo("""{"username":"bob","reason":"spam","chatMessageId":7}""") }
+        server.takeRequest().let { assertThat(it.body!!.utf8()).isEqualTo("""{"username":"bob","reason":"spam","chatMessageId":7,"category":"spam","target":"game","gameId":"g1"}""") }
         server.takeRequest().let {
             assertThat(it.method to it.url.encodedPath).isEqualTo("POST" to "/chat/dm:1:2/read")
             assertThat(it.body!!.utf8()).isEqualTo("""{"lastReadId":9}""")
