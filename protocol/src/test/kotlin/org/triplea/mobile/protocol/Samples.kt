@@ -184,7 +184,8 @@ internal object Samples {
         RestSample(UpdateGameRequest.serializer(), UpdateGameRequest(visibility = "public", timeControl = blitz, aiTakesOver = false, resignAfterMissedTurns = 5, allowSpectators = false)),
         RestSample(UpdateGameRequest.serializer(), UpdateGameRequest(noTimeControl = true)),
         RestSample(ChatReadRequest.serializer(), ChatReadRequest(42)),
-        RestSample(FriendDto.serializer(), FriendDto("bob", "accepted", online = true, unread = 2, activity = "playing Minimap · round 4", lastSeen = 1_800_000_000_000, channel = "dm:3:7")),
+        RestSample(FriendDto.serializer(), FriendDto("bob", "accepted", online = true, unread = 2, activity = "playing Minimap · round 4", lastSeen = 1_800_000_000_000, channel = "dm:3:7", icon = "flag:Germans")),
+        RestSample(ActivePlayersDto.serializer(), ActivePlayersDto(2, listOf(ActivePlayerDto("bob", "flag:Germans", true), ActivePlayerDto("carol")))),
         RestSample(TurnsDto.serializer(), TurnsDto(listOf(TurnDto("g1", 42, "Russians")), unreadDirect = 3)),
         RestSample(RegisterRequest.serializer(), RegisterRequest("alice", "password123", ageConfirmed = true, email = "alice@example.org")),
         RestSample(FeaturesDto.serializer(), FeaturesDto(email = true)),
@@ -255,6 +256,12 @@ internal object Samples {
         RestSample(UpdateGameRequest.serializer(), UpdateGameRequest(abandonAfterDays = 30)),
         RestSample(GameInfoDto.serializer(), lobbyGame.copy(status = "running", abandonAfterDays = 0, waitingSince = mapOf("bob" to 1_800_000_000_000))),
         RestSample(TakeOverRequest.serializer(), TakeOverRequest("bob")),
+        RestSample(CreateGameRequest.serializer(), CreateGameRequest("minimap", "Minimap", seats, options = mapOf("Low Luck" to "true", "Russians bid" to "12"))),
+        RestSample(UpdateGameRequest.serializer(), UpdateGameRequest(options = mapOf("Low Luck" to "false"))),
+        RestSample(GameInfoDto.serializer(), lobbyGame.copy(options = mapOf("Low Luck" to "true"))),
+        RestSample(CreateGameRequest.serializer(), CreateGameRequest("minimap", "Minimap", seats, autoCasualties = false)),
+        RestSample(UpdateGameRequest.serializer(), UpdateGameRequest(autoCasualties = false)),
+        RestSample(GameInfoDto.serializer(), lobbyGame.copy(autoCasualties = false)),
     )
 
     private val modAction get() = ModActionDto(9, "mod", "bob", "mute", 2, "spam", 1_800_000_600_000, 1_800_000_000_000)

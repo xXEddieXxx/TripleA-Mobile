@@ -489,6 +489,15 @@ the game; a human seat on a phone is played through JSON messages (`protocol/`):
   time control (see above), `standing`) and their standing orders (`StandingOrdersDto`,
   `DefenderModeRequest`; REST `GET`/`PUT /games/{id}/orders`, `PUT /games/{id}/defender-mode`). The
   server's answers go through `RemoteHumanUi` like any other. Details in the server README.
+  Lobby option "Automatic casualties" (`autoCasualties` in `CreateGameRequest`, `UpdateGameRequest`,
+  `GameInfoDto`; default on, #47): the server answers every out-of-turn casualty choice at once by the
+  player's casualty order, or cheapest first, whatever the defender mode. The setup's "More" dialog shows it
+  as a switch (read-only for everyone but the creator in the lobby, like its other switches).
+  Pushes: "Your turn" (kind `turn`) for the first question of a turn while offline; every other question
+  push has kind `decision` (battle channel) and its reason as title ("Choose casualties in X", "Retreat
+  from X?", "Pick a rocket target", ... `decisionTitle` on the server): defender questions with a notice,
+  and later questions of the own turn while offline. A question answered before its push goes out sends
+  none. The tap opens the game, which shows the open question (re-sent on connect).
 - Copying the game for a device takes its write lock. Events are therefore not synced while the
   engine emits them (the game thread may hold the read lock then). `OnlineGameTest` syncs at every
   question under a timeout.
@@ -561,16 +570,28 @@ the game; a human seat on a phone is played through JSON messages (`protocol/`):
     seats, so the game shows in the lobby; visibility Friends), then everything is edited live. A map card (preview, nations, "Change
     map" while nobody else holds a seat: a new game with the same options replaces the old one,
     as there is no server call to change the map; so the game id changes, an invite code shared
-    for a link game no longer works and the old game's chat is not carried over), chips for visibility, pace and "More" (abandoned after 30 days,
-    spectators), the nation rows of `SetupScreen` (`NationRow`,
+    for a link game no longer works and the old game's chat is not carried over), chips for visibility, pace and "More" (automatic casualties, abandoned after 30 days,
+    spectators; read-only for joiners), the nation rows of `SetupScreen` (`NationRow`,
     `PickerButton`), Ready / Leave / Delete and a chat bar for `game:<id>` (last message, a count
     of messages that came since the screen opened, unfolds in place). The creator's dropdown: own
     name, Free, "Invite friend…" (accepted friends), the AIs, Does nothing (`PUT
     /games/{id}/seats/{nation}`, one seat, so a join that happened meanwhile is kept); options go through `PATCH /games/{id}`. Others take a free seat ("Take
-    seat"), give their own back ("Free") and toggle Ready. Ready also needs the map installed on this
+    seat"), give their own back ("Free") and toggle Ready. The creator's Ready is "Start game": disabled as "Waiting for
+    players" until every other human seat is held and ready (server 409 "Waiting for the other players"); the server pushes
+    `lobby_join` / `lobby_ready` to the creator and `game_start` to the others, and a tap opens the lobby setup (status
+    `lobby`) or the game (`OnlineScreen.open`). Ready also needs the map installed on this
     device (the game is played with the local map files, so a start without them left the player
-    stuck on "map not installed"): the map banner then shows "Not installed · Get map", which opens
-    the map browser, and the installed maps are read again on resume. While `mapReady` is false it shows "Map
+    stuck on "map not installed"): the map banner then shows "Download map" for a map of the download list, which
+    downloads it in place with its progress ("Downloading 42%", `MapDownloadManager`, #45; the screen refreshes when it
+    finishes), or "Not installed · Get map" (opens the map browser) for one that is not in the list; the installed maps
+    are read again on resume. A tap on the map card opens the single player game details (Notes / Rules / Units) of the
+    installed map (#44). The "Rules" chip (#43) opens the game's editable properties: the creator edits them in the
+    lobby (sent as `options`, only the values that differ from the game's defaults; Apply waits for the map), everyone
+    else sees them read-only. "More" holds "Automatic casualties" (#47, on by default), "Abandoned after 30 days" and
+    "Spectators". The creator's own seat is not ready by itself; their Ready is "Start game" (#46). In a running game
+    the game menu has "Players" (every nation with its player, online dot, AI, resigned, waiting since) and the status
+    line shows "Nation · player" (#50). The Online screen's top bar shows the active players (seen within the last hour)
+    with a count; a tap opens the list with "Add friend" and "Profile" (#52, `GET /players/active`). While `mapReady` is false it shows "Map
     is loading on the server…" and Ready is disabled (the server answers 409); an aborted game
     shows its `error`. The screen reloads on every `LobbyUpdate` and on resume (the start arrives as a
     running game's `LobbyUpdate` and replaces the shown game directly); seat holders of a

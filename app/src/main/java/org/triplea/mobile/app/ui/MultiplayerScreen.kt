@@ -50,15 +50,14 @@ fun MultiplayerScreen(onOnline: () -> Unit, onPlayByForum: () -> Unit, onBack: (
                 ModeCard(
                     Icons.Filled.Public,
                     "Online",
-                    "Live games on the TripleA Mobile server: lobby, friends and chat.",
+                    "Play with others on our server",
                     onOnline,
                 )
             }
             ModeCard(
                 Icons.AutoMirrored.Filled.Chat,
                 "Play by Forum",
-                "Turns posted to forums.triplea-game.org or axisandallies.org, as the desktop game does. " +
-                    "Each player moves when it suits them.",
+                "Turns posted to the TripleA forum",
                 onPlayByForum,
             )
         }

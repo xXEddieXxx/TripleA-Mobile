@@ -128,7 +128,8 @@
 {"visibility":"public","timeControl":{"type":"blitz","baseMs":300000,"incrementMs":5000},"aiTakesOver":false,"resignAfterMissedTurns":5,"allowSpectators":false}
 {"noTimeControl":true}
 {"lastReadId":42}
-{"username":"bob","status":"accepted","online":true,"unread":2,"activity":"playing Minimap · round 4","lastSeen":1800000000000,"channel":"dm:3:7"}
+{"username":"bob","status":"accepted","online":true,"unread":2,"activity":"playing Minimap · round 4","lastSeen":1800000000000,"channel":"dm:3:7","icon":"flag:Germans"}
+{"total":2,"players":[{"username":"bob","icon":"flag:Germans","online":true},{"username":"carol"}]}
 {"turns":[{"gameId":"g1","questionId":42,"nation":"Russians"}],"unreadDirect":3}
 {"username":"alice","password":"password123","ageConfirmed":true,"email":"alice@example.org"}
 {"email":true}
@@ -156,3 +157,9 @@
 {"abandonAfterDays":30}
 {"id":"Ab3dEf6hIj9k","mapName":"minimap","gameName":"Minimap","status":"running","seats":[{"nation":"Russians","kind":"HUMAN","username":"alice","ready":true},{"nation":"Germans","kind":"OPEN"}],"version":0,"round":0,"step":null,"currentPlayer":null,"inviteCode":"Zx9Yw8Vu7Ts6","creator":"alice","abandonAfterDays":0,"waitingSince":{"bob":1800000000000}}
 {"username":"bob"}
+{"mapName":"minimap","gameName":"Minimap","seats":[{"nation":"Russians","kind":"HUMAN","username":"alice"},{"nation":"Germans","kind":"FAST_AI","username":"bob","resigned":true}],"options":{"Low Luck":"true","Russians bid":"12"}}
+{"options":{"Low Luck":"false"}}
+{"id":"Ab3dEf6hIj9k","mapName":"minimap","gameName":"Minimap","status":"lobby","seats":[{"nation":"Russians","kind":"HUMAN","username":"alice","ready":true},{"nation":"Germans","kind":"OPEN"}],"version":0,"round":0,"step":null,"currentPlayer":null,"inviteCode":"Zx9Yw8Vu7Ts6","creator":"alice","options":{"Low Luck":"true"}}
+{"mapName":"minimap","gameName":"Minimap","seats":[{"nation":"Russians","kind":"HUMAN","username":"alice"},{"nation":"Germans","kind":"FAST_AI","username":"bob","resigned":true}],"autoCasualties":false}
+{"autoCasualties":false}
+{"id":"Ab3dEf6hIj9k","mapName":"minimap","gameName":"Minimap","status":"lobby","seats":[{"nation":"Russians","kind":"HUMAN","username":"alice","ready":true},{"nation":"Germans","kind":"OPEN"}],"version":0,"round":0,"step":null,"currentPlayer":null,"inviteCode":"Zx9Yw8Vu7Ts6","creator":"alice","autoCasualties":false}

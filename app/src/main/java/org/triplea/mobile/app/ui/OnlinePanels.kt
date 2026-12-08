@@ -5,7 +5,15 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import org.triplea.mobile.app.online.Social
+import org.triplea.mobile.app.render.ImageCache
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -94,10 +102,13 @@ private fun OrderRow(icon: ImageVector, title: String, options: List<Pair<String
     }
 }
 
-/** The player's standing orders and defender mode in [session]'s game, loaded from and saved to the server. */
+/**
+ * The player's standing orders and defender mode in [session]'s game, loaded from and saved to the server. [autoCasualties]:
+ * the game's lobby option, which answers the casualty choices out of turn whatever the mode.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun StandingOrdersSheet(session: OnlineSession, onDismiss: () -> kotlin.Unit) {
+internal fun StandingOrdersSheet(session: OnlineSession, autoCasualties: Boolean, onDismiss: () -> kotlin.Unit) {
     var orders by remember { mutableStateOf<StandingOrdersDto?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
@@ -124,6 +135,14 @@ internal fun StandingOrdersSheet(session: OnlineSession, onDismiss: () -> kotlin
             }
             OrderRow(Icons.Filled.PersonRemove, "Casualties", listOf(null to "Default", "cheapest_first" to "Cheapest first", "aircraft_last" to "Aircraft last"), o.casualties) {
                 orders = o.copy(casualties = it)
+            }
+            if (autoCasualties) {
+                Text(
+                    "Casualties are picked automatically in this game, by your casualty order (cheapest first if none).",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 4.dp),
+                )
             }
             OrderRow(Icons.Filled.FlightTakeoff, "Scramble", listOf(null to "Default", "never" to "Never"), o.scramble) { orders = o.copy(scramble = it) }
             OrderRow(Icons.AutoMirrored.Filled.DirectionsRun, "Retreat", listOf(null to "Default", "never" to "Never"), o.retreat) { orders = o.copy(retreat = it) }
@@ -237,5 +256,62 @@ internal fun <T> CoroutineScope.runBusy(
             .onFailure { setError(it.message ?: it.javaClass.simpleName) }
         busy.value = false
         after()
+    }
+}
+
+/** " · mino" / " · AI" for the player of [nation] in an online game; empty when the seat is open or unknown. */
+internal fun playerSuffix(info: GameInfoDto?, nation: String): String {
+    val seat = info?.seats?.firstOrNull { it.nation == nation } ?: return ""
+    return when {
+        seat.username != null -> " · ${seat.username}"
+        seat.kind != "OPEN" -> " · AI"
+        else -> ""
+    }
+}
+
+private fun waitingText(since: Long, now: Long): String {
+    val min = ((now - since) / 60_000).coerceAtLeast(0)
+    return when {
+        min < 60 -> "${min}m"
+        min < 48 * 60 -> "${min / 60}h"
+        else -> "${min / 1440}d"
+    }
+}
+
+/** Every nation of an online game with its player; the nation to move [current] is highlighted. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun PlayersSheet(info: GameInfoDto, current: String, images: ImageCache?, onDismiss: () -> kotlin.Unit) {
+    val presence by Social.presence.collectAsState()
+    val now = System.currentTimeMillis()
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, bottom = 32.dp)) {
+            Text("Players", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(bottom = 8.dp))
+            info.seats.forEach { seat ->
+                val human = seat.kind == "HUMAN" && !seat.resigned && seat.username != null
+                val wait = seat.username?.let { info.waitingSince[it] }
+                val detail = listOfNotNull(
+                    seat.username ?: if (seat.kind == "OPEN") "open" else "AI",
+                    "resigned".takeIf { seat.resigned },
+                    wait?.let { "waiting ${waitingText(it, now)}" },
+                ).joinToString(" · ")
+                Row(
+                    Modifier.fillMaxWidth().padding(vertical = 2.dp)
+                        .then(if (seat.nation == current) Modifier.background(MaterialTheme.colorScheme.primaryContainer, MaterialTheme.shapes.small) else Modifier)
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    NationFlag(images, seat.nation, 24.dp)
+                    Spacer(Modifier.width(8.dp))
+                    Text(displayName(seat.nation), modifier = Modifier.weight(1f), maxLines = 1)
+                    // the dot only where Social knows: friends
+                    presence[seat.username]?.takeIf { human }?.let { online ->
+                        Box(Modifier.size(8.dp).background(if (online) Color(0xFF2E9E4F) else Color.Gray, CircleShape).semantics { contentDescription = if (online) "online" else "offline" })
+                        Spacer(Modifier.width(6.dp))
+                    }
+                    Text(detail, style = MaterialTheme.typography.bodyMedium, maxLines = 1)
+                }
+            }
+        }
     }
 }

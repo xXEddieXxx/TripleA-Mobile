@@ -18,6 +18,7 @@ import org.triplea.mobile.app.R
 object Notifications {
     const val TURNS = "turns"
     const val BATTLE = "battle"
+    const val LOBBY = "lobby"
     // the id FCM gives the notifications it shows itself: with the same tag the app's and the push's replace each other
     private const val NOTIFICATION_ID = 0
     private val log = LoggerFactory.getLogger(Notifications::class.java)
@@ -26,6 +27,9 @@ object Notifications {
     fun channels(context: Context) {
         val manager = context.getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(NotificationChannel(TURNS, "Your turn", NotificationManager.IMPORTANCE_DEFAULT))
+        manager.createNotificationChannel(
+            NotificationChannel(LOBBY, "Lobby", NotificationManager.IMPORTANCE_LOW).apply { description = "Someone joined or is ready in your game" },
+        )
         manager.createNotificationChannel(
             NotificationChannel(BATTLE, "Battle decisions", NotificationManager.IMPORTANCE_HIGH).apply { enableVibration(true) },
         )

@@ -25,6 +25,7 @@ import org.triplea.mobile.protocol.EmailRequest
 import org.triplea.mobile.protocol.ErrorDto
 import org.triplea.mobile.protocol.FeaturesDto
 import org.triplea.mobile.protocol.ForgotPasswordRequest
+import org.triplea.mobile.protocol.ActivePlayersDto
 import org.triplea.mobile.protocol.FriendDto
 import org.triplea.mobile.protocol.FriendRequest
 import org.triplea.mobile.protocol.GameInfoDto
@@ -188,6 +189,9 @@ class ServerApi(baseUrl: String, private val tokens: TokenStore, internal val cl
     fun resign(id: String) = done { Request.Builder().url(url("/games/$id/resign")).post(ByteArray(0).toRequestBody()) }
 
     fun friends(): List<FriendDto> = authed(ListSerializer(FriendDto.serializer())) { get("/friends") }
+
+    /** Players seen in the last hour or online now (the server lists 50 of them, `total` counts all); 404 from a server without it. */
+    fun activePlayers(): ActivePlayersDto = authed(ActivePlayersDto.serializer()) { get("/players/active") }
 
     /** Asks [username] to be friends; asking back accepts their request. */
     fun requestFriend(username: String) = done { post("/friends/requests", FriendRequest.serializer(), FriendRequest(username)) }

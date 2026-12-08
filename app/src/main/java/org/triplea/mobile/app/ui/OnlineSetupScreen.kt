@@ -36,6 +36,7 @@ import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Error
@@ -55,6 +56,7 @@ import androidx.compose.material.icons.filled.SmartToy
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.TimerOff
+import androidx.compose.material.icons.filled.Rule
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.AssistChip
@@ -111,7 +113,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import games.strategy.engine.data.GameData
 import org.triplea.mobile.MobileEngine
+import org.triplea.mobile.app.maps.DownloadState
+import org.triplea.mobile.app.maps.ListingState
+import org.triplea.mobile.app.maps.MapDownloadManager
+import org.triplea.mobile.app.maps.MapEntry
 import org.triplea.mobile.app.AppSettings
 import org.triplea.mobile.app.game.GameController
 import org.triplea.mobile.app.online.OnlineApi
@@ -272,6 +279,9 @@ fun OnlineSetupScreen(
                 allowSpectators = old?.allowSpectators ?: true,
                 rated = old?.rated ?: false,
                 abandonAfterDays = old?.abandonAfterDays ?: 30,
+                autoCasualties = old?.autoCasualties ?: true,
+                // a map change keeps the rules the new game has too
+                options = validRules(data, old?.options.orEmpty()),
             ),
         )
         // nobody else joined the old game (the button is only offered then), so it goes; if that fails the
@@ -289,7 +299,28 @@ fun OnlineSetupScreen(
     // read again on every return: the map browser may have just installed the game's map
     var resumes by remember { mutableIntStateOf(0) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { resumes++ }
-    LaunchedEffect(resumes) {
+    // a finished download (of the map browser or of this screen's "Download map") changes the installed maps too
+    val installedMaps by MapDownloadManager.installed.collectAsState()
+    val listing by MapDownloadManager.listing.collectAsState()
+    val downloads by MapDownloadManager.downloads.collectAsState()
+    var details by remember { mutableStateOf<GameDetails?>(null) }
+    val detailsCache = remember { HashMap<java.nio.file.Path, GameDetails>() }
+    var rules by remember { mutableStateOf<GameDetails?>(null) }
+    // the game's parsed XML with its online rules applied; [forRules]: the editable Rules page, else the details page
+    fun openDetails(current: GameInfoDto, forRules: Boolean) {
+        scope.launch {
+            val xml = installed?.firstOrNull { sameMap(it.mapName, current.mapName) && it.gameName == current.gameName }?.xmlPath
+            if (xml == null) {
+                problem = "Could not read ${current.gameName}"
+            } else {
+                runCatching { (detailsCache[xml] ?: loadGameDetails(xml).also { detailsCache[xml] = it }).also { applyRules(it.session.gameData, current.options) } }
+                    .onSuccess { if (forRules) rules = it else details = it }
+                    .onFailure { problem = it.message ?: "Could not read ${current.gameName}" }
+            }
+        }
+    }
+    LaunchedEffect(Unit) { if (listing is ListingState.Idle) MapDownloadManager.refreshListing() }
+    LaunchedEffect(resumes, installedMaps) {
         val list = withContext(Dispatchers.IO) { runCatching { MobileEngine.listInstalledGames() } }
         installed = list.getOrElse { problem = "Could not read the installed maps: ${it.message}"; emptyList() }
     }
@@ -365,6 +396,21 @@ fun OnlineSetupScreen(
         return
     }
 
+    details?.let { GameDetailsPage(it, onBack = { details = null }); return }
+    rules?.let { shownRules ->
+        val live = game
+        OnlineRulesPage(
+            shownRules.session.gameData,
+            editable = live != null && live.creator == me && live.status == "lobby",
+            applyBlocked = if (live?.mapReady == false) "Apply is possible once the map is loaded." else null,
+            onBack = { rules = null },
+        ) { changed ->
+            rules = null
+            live?.let { patch(it, UpdateGameRequest(options = changed)) }
+        }
+        return
+    }
+
     Scaffold(
         topBar = {
             TopAppBar(
@@ -384,7 +430,17 @@ fun OnlineSetupScreen(
             val creator = current.creator == me
             val lobby = current.status == "lobby"
             val editable = creator && lobby && !busy
-            MapHero(current, installed, canChange = editable && current.seats.none { it.username != null && it.username != me }, onGetMap = onOpenMaps) { choosing = true }
+            val entry = (listing as? ListingState.Loaded)?.maps?.firstOrNull { it.normalizedName == MapEntry.normalizeName(current.mapName) }
+            MapHero(
+                current, installed,
+                canChange = editable && current.seats.none { it.username != null && it.username != me },
+                entry = entry,
+                download = entry?.let { downloads[it.normalizedName] },
+                onDownload = { e -> MapDownloadManager.dismissError(e); MapDownloadManager.download(e) },
+                onGetMap = onOpenMaps,
+                // notes, rules and units of the game, parsed once per game while this screen lives
+                onDetails = { openDetails(current, forRules = false) },
+            ) { choosing = true }
             when {
                 lobby && !current.mapReady -> Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 6.dp)) {
                     CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
@@ -443,7 +499,9 @@ fun OnlineSetupScreen(
                 OptionChip(if (current.rated) "Rated" else "Unrated", Icons.Filled.Leaderboard, editable) {
                     patch(current, UpdateGameRequest(rated = !current.rated))
                 }
-                if (creator) OptionChip("More", Icons.Filled.Tune, editable) { showMore = true }
+                OptionChip(if (current.options.isEmpty()) "Rules" else "Rules · ${current.options.size} changed", Icons.Filled.Rule, !busy) { openDetails(current, forRules = true) }
+                // joiners see the options read-only
+                OptionChip("More", Icons.Filled.Tune, !busy) { showMore = true }
             }
             current.inviteCode?.let { code -> InviteCodeRow("${current.id}:$code") }
             val taken = current.seats.count { it.kind != "OPEN" }
@@ -503,17 +561,19 @@ fun OnlineSetupScreen(
                     // un-ready always works
                     // the game is played with this device's map files: without them the start would leave me stuck
                     val mapHere = installed?.any { sameMap(it.mapName, current.mapName) } == true
-                    val canReady = !busy && mine.isNotEmpty() && current.mapReady && (ready || (!tooFewHumans && mapHere))
+                    // the creator's Ready starts the game: only once every other human seat is held and ready
+                    val othersWaiting = creator && current.seats.any { it.kind == "OPEN" || (it.kind == "HUMAN" && it.username != me && !it.ready) }
+                    val canReady = !busy && mine.isNotEmpty() && current.mapReady && (ready || (!tooFewHumans && mapHere && !othersWaiting))
                     if (ready) {
                         // ticked while ready; a tap takes it back
                         FilledTonalButton(onClick = onReady, enabled = canReady, modifier = Modifier.weight(1f).semantics { stateDescription = "ready, tap for not ready" }) {
                             Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = FREE_SEAT, modifier = Modifier.size(ButtonDefaults.IconSize))
-                            Text("Ready", modifier = Modifier.padding(start = 8.dp))
+                            Text(if (creator) "Start game" else "Ready", modifier = Modifier.padding(start = 8.dp))
                         }
                     } else {
                         Button(onClick = onReady, enabled = canReady, modifier = Modifier.weight(1f)) {
                             Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(ButtonDefaults.IconSize))
-                            Text("Ready", modifier = Modifier.padding(start = 8.dp))
+                            Text(if (creator && othersWaiting) "Waiting for players" else if (creator) "Start game" else "Ready", modifier = Modifier.padding(start = 8.dp))
                         }
                     }
                 }
@@ -525,7 +585,7 @@ fun OnlineSetupScreen(
 
     val shown = current ?: return
     inviteFor?.let { nation -> InviteDialog(nation, onDismiss = { inviteFor = null }) { friend -> inviteFor = null; setSeat(shown, nation, "HUMAN", friend) } }
-    if (showMore) MoreDialog(shown, onDismiss = { showMore = false }) { showMore = false; patch(shown, it) }
+    if (showMore) MoreDialog(shown, editable = shown.creator == me && shown.status == "lobby", onDismiss = { showMore = false }) { showMore = false; patch(shown, it) }
 }
 
 @Composable
@@ -540,21 +600,33 @@ private fun OptionChip(label: String, icon: ImageVector, enabled: Boolean, onCli
 
 /** The map as the screen's banner: its preview (if installed here), the game name and nation count, and "Change". */
 @Composable
-private fun MapHero(game: GameInfoDto, installed: List<MobileEngine.InstalledGame>?, canChange: Boolean, onGetMap: () -> kotlin.Unit, onChange: () -> kotlin.Unit) {
+private fun MapHero(
+    game: GameInfoDto,
+    installed: List<MobileEngine.InstalledGame>?,
+    canChange: Boolean,
+    entry: MapEntry?,
+    download: DownloadState?,
+    onDownload: (MapEntry) -> kotlin.Unit,
+    onGetMap: () -> kotlin.Unit,
+    onDetails: () -> kotlin.Unit,
+    onChange: () -> kotlin.Unit,
+) {
     val map = remember(installed, game.mapName) { installed?.let { list -> groupByMap(list.filter { sameMap(it.mapName, game.mapName) }).firstOrNull() } }
     val preview = rememberPreview(map?.previewFile, 720)
-    Box(Modifier.fillMaxWidth().height(MAP_HERO_HEIGHT).clip(RoundedCornerShape(12.dp))) {
+    Box(Modifier.fillMaxWidth().height(MAP_HERO_HEIGHT).clip(RoundedCornerShape(12.dp)).then(if (map != null) Modifier.clickable(onClickLabel = "show the game's rules", onClick = onDetails) else Modifier)) {
         PreviewImage(preview, Modifier.fillMaxSize())
         // a scrim under the name: readable on any map
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.4f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.7f))))
         // the game is played with the map files of this device
         if (installed != null && map == null) {
-            StatusPill(
-                "Not installed · Get map",
-                Icons.Filled.Download,
-                Modifier.align(Alignment.TopStart).padding(8.dp).clickable(onClickLabel = "open the map browser", onClick = onGetMap),
-                warning = true,
-            )
+            val pill = Modifier.align(Alignment.TopStart).padding(8.dp)
+            when {
+                entry == null -> StatusPill("Not installed · Get map", Icons.Filled.Download, pill.clickable(onClickLabel = "open the map browser", onClick = onGetMap), warning = true)
+                download is DownloadState.Downloading -> StatusPill("Downloading" + (download.fraction?.let { " ${(it * 100).toInt()}%" } ?: "…"), Icons.Filled.Download, pill)
+                download is DownloadState.Installing -> StatusPill("Installing…", Icons.Filled.Download, pill)
+                download is DownloadState.Failed -> StatusPill("${download.message} · Retry", Icons.Filled.Download, pill.clickable(onClickLabel = "download again") { onDownload(entry) }, warning = true)
+                else -> StatusPill("Download map", Icons.Filled.Download, pill.clickable(onClickLabel = "download the map") { onDownload(entry) }, warning = true)
+            }
         }
         if (canChange) {
             FilledTonalButton(
@@ -726,20 +798,31 @@ private fun InviteDialog(nation: String, onDismiss: () -> kotlin.Unit, onInvite:
     }
 }
 
-/** Spectators and when a game nobody plays is abandoned. */
+/** Automatic casualties, spectators and when a game nobody plays is abandoned; read-only unless [editable] (the creator in the lobby). */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun MoreDialog(game: GameInfoDto, onDismiss: () -> kotlin.Unit, onApply: (UpdateGameRequest) -> kotlin.Unit) {
+private fun MoreDialog(game: GameInfoDto, editable: Boolean, onDismiss: () -> kotlin.Unit, onApply: (UpdateGameRequest) -> kotlin.Unit) {
     var abandon by remember { mutableStateOf(game.abandonAfterDays > 0) }
     var allowSpectators by remember { mutableStateOf(game.allowSpectators) }
+    var autoCasualties by remember { mutableStateOf(game.autoCasualties) }
     // link games are seen by their players only, so nobody could watch them
     val spectatorsPossible = game.visibility != "link"
     AppDialog(
         title = "Options",
         onDismiss = onDismiss,
         buttons = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
-            Button(onClick = { onApply(UpdateGameRequest(abandonAfterDays = if (abandon) 30 else 0, allowSpectators = allowSpectators)) }) { Text("Apply") }
+            TextButton(onClick = onDismiss) { Text(if (editable) "Cancel" else "Close") }
+            if (editable) {
+                Button(onClick = {
+                    onApply(
+                        UpdateGameRequest(
+                            abandonAfterDays = if (abandon) 30 else 0,
+                            allowSpectators = allowSpectators,
+                            autoCasualties = autoCasualties.takeIf { it != game.autoCasualties },
+                        ),
+                    )
+                }) { Text("Apply") }
+            }
         },
     ) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
@@ -747,26 +830,28 @@ private fun MoreDialog(game: GameInfoDto, onDismiss: () -> kotlin.Unit, onApply:
                 Text("What these do", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
                 InfoButton(
                     "Options",
-                    "Abandoned after 30 days: a player who leaves a question unanswered for 30 days is resigned (counts as a loss); " +
+                    "Automatic casualties: battle losses are picked automatically (cheapest units first) so nobody waits; turn off to choose them yourself. " +
+                        "Abandoned after 30 days: a player who leaves a question unanswered for 30 days is resigned (counts as a loss); " +
                         "the Fast AI plays on unless only one side of players is left, which then wins. " +
                         "Spectators see the game a few saves late (not in invite-code games).",
                 )
             }
-            SwitchRow("Abandoned after 30 days", Icons.Filled.Timer, abandon) { abandon = it }
-            if (spectatorsPossible) SwitchRow("Spectators", Icons.Filled.Visibility, allowSpectators) { allowSpectators = it }
+            SwitchRow("Automatic casualties", Icons.Filled.Shield, autoCasualties, editable) { autoCasualties = it }
+            SwitchRow("Abandoned after 30 days", Icons.Filled.Timer, abandon, editable) { abandon = it }
+            if (spectatorsPossible) SwitchRow("Spectators", Icons.Filled.Visibility, allowSpectators, editable) { allowSpectators = it }
         }
     }
 }
 
-/** An icon, a short label and a switch; the whole row toggles. */
+/** An icon, a short label and a switch; the whole row toggles unless not [enabled]. */
 @Composable
-private fun SwitchRow(label: String, icon: ImageVector, checked: Boolean, onChange: (Boolean) -> kotlin.Unit) {
+private fun SwitchRow(label: String, icon: ImageVector, checked: Boolean, enabled: Boolean, onChange: (Boolean) -> kotlin.Unit) {
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable { onChange(!checked) }.semantics(mergeDescendants = true) {},
+        Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable(enabled = enabled) { onChange(!checked) }.semantics(mergeDescendants = true) {},
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
         Text(label, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f).padding(horizontal = 12.dp))
-        Switch(checked = checked, onCheckedChange = onChange)
+        Switch(checked = checked, onCheckedChange = onChange, enabled = enabled)
     }
 }

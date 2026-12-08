@@ -1,6 +1,16 @@
 package org.triplea.mobile.app.ui
 
 import android.text.format.DateFormat
+import androidx.compose.foundation.layout.Box
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextAlign
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Spacer
@@ -24,8 +34,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.minimumInteractiveComponentSize
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -39,8 +47,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.style.TextDecoration
-import androidx.compose.foundation.clickable
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -63,6 +69,7 @@ fun ChatPanel(
     me: String,
     modifier: Modifier = Modifier,
     quick: List<String> = emptyList(),
+    title: String? = null,
     onOpenProfile: ((String) -> kotlin.Unit)? = null,
 ) {
     val chats by Social.chat.collectAsState()
@@ -108,10 +115,36 @@ fun ChatPanel(
     LaunchedEffect(messages.lastOrNull()?.id) { if (messages.isNotEmpty()) listState.animateScrollToItem(messages.lastIndex) }
 
     Column(modifier) {
-        LazyColumn(state = listState, modifier = Modifier.weight(1f).fillMaxWidth()) {
+        val openRules = LocalOpenRules.current
+        val rulesButton = @Composable { modifier: Modifier ->
+            TextButton(onClick = openRules, modifier = modifier.semantics { contentDescription = "chat rules" }) {
+                Text("Rules", style = MaterialTheme.typography.labelMedium)
+            }
+        }
+        if (title != null) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(title, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f).padding(start = 4.dp))
+                rulesButton(Modifier)
+            }
+        }
+        if (messages.isEmpty()) {
+            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                Text("No messages yet – say hi", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        } else LazyColumn(state = listState, modifier = Modifier.weight(1f).fillMaxWidth()) {
             itemsIndexed(messages, key = { _, it -> it.id }) { index, message ->
-                ChatBubble(message, mine = message.username == me, first = index == 0 || messages[index - 1].username != message.username) {
-                    if (message.username != me && message.username != DELETED_USER) chosen = message
+                val previous = messages.getOrNull(index - 1)
+                val newDay = previous == null || dayOf(previous.sentAt) != dayOf(message.sentAt)
+                Column {
+                    if (newDay) DaySeparator(message.sentAt)
+                    ChatBubble(
+                        message,
+                        mine = message.username == me,
+                        first = newDay || previous?.username != message.username,
+                        onAvatar = onOpenProfile?.takeIf { message.username != DELETED_USER }?.let { open -> { open(message.username) } },
+                    ) {
+                        if (message.username != me && message.username != DELETED_USER) chosen = message
+                    }
                 }
             }
         }
@@ -125,28 +158,28 @@ fun ChatPanel(
                 quick.forEach { line -> AssistChip(onClick = { send(line) }, enabled = mutedText == null, label = { Text(line) }) }
             }
         }
-        Text(
-            "Rules",
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textDecoration = TextDecoration.Underline,
-            modifier = Modifier.align(Alignment.End).minimumInteractiveComponentSize().clickable(onClick = LocalOpenRules.current),
+        if (title == null) rulesButton(Modifier.align(Alignment.End))
+        TextField(
+            text,
+            { text = it.take(MAX_CHAT_CHARS) },
+            placeholder = { Text(mutedText ?: "Message") },
+            enabled = mutedText == null,
+            singleLine = true,
+            shape = RoundedCornerShape(24.dp),
+            colors = TextFieldDefaults.colors(
+                focusedIndicatorColor = Color.Transparent,
+                unfocusedIndicatorColor = Color.Transparent,
+                disabledIndicatorColor = Color.Transparent,
+            ),
+            trailingIcon = {
+                IconButton(onClick = { send(text) }, enabled = text.isNotBlank() && mutedText == null) {
+                    Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "send")
+                }
+            },
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+            keyboardActions = KeyboardActions(onSend = { send(text) }),
+            modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
         )
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(
-                text,
-                { text = it.take(MAX_CHAT_CHARS) },
-                placeholder = { Text(mutedText ?: "Message") },
-                enabled = mutedText == null,
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                keyboardActions = KeyboardActions(onSend = { send(text) }),
-                modifier = Modifier.weight(1f),
-            )
-            IconButton(onClick = { send(text) }, enabled = text.isNotBlank() && mutedText == null) {
-                Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "send")
-            }
-        }
     }
 
     chosen?.let { message ->
@@ -196,14 +229,14 @@ internal fun rememberUnread(channel: String, me: String, open: Boolean): Int {
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ChatBubble(message: ChatMessage, mine: Boolean, first: Boolean, onLongPress: () -> kotlin.Unit) {
+private fun ChatBubble(message: ChatMessage, mine: Boolean, first: Boolean, onAvatar: (() -> kotlin.Unit)?, onLongPress: () -> kotlin.Unit) {
     Row(
         Modifier.fillMaxWidth().padding(top = if (first) 6.dp else 2.dp),
         horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start,
         verticalAlignment = Alignment.Bottom,
     ) {
         if (!mine) {
-            if (first) Initial(message.username, 24.dp) else Spacer(Modifier.width(24.dp))
+            if (first) (if (onAvatar != null) Avatar(message.username, null, onAvatar, 28.dp) else Initial(message.username, 28.dp)) else Spacer(Modifier.width(28.dp))
             Spacer(Modifier.width(6.dp))
         }
         Column(Modifier.fillMaxWidth(0.8f), horizontalAlignment = if (mine) Alignment.End else Alignment.Start) {
@@ -220,12 +253,32 @@ private fun ChatBubble(message: ChatMessage, mine: Boolean, first: Boolean, onLo
                     Text(
                         DateFormat.format("HH:mm", message.sentAt).toString(),
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
                     )
                 }
             }
         }
     }
+}
+
+private fun dayOf(epochMs: Long) = Instant.ofEpochMilli(epochMs).atZone(ZoneId.systemDefault()).toLocalDate()
+
+/** "Today", "Yesterday" or the date, centred between the messages of different days. */
+@Composable
+private fun DaySeparator(epochMs: Long) {
+    val today = LocalDate.now()
+    val label = when (dayOf(epochMs)) {
+        today -> "Today"
+        today.minusDays(1) -> "Yesterday"
+        else -> DateFormat.format("d MMM yyyy", epochMs).toString()
+    }
+    Text(
+        label,
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        textAlign = TextAlign.Center,
+        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+    )
 }
 
 internal fun formatLocal(epochMs: Long): String = DateFormat.format("d MMM yyyy HH:mm", epochMs).toString()

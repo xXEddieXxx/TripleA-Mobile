@@ -28,6 +28,7 @@ We use no cookies, no tracking and no ads. We do not sell or share your data.
 
 - Other players see your username, profile, statistics, games and the chat messages you write where
   they can read them. Friends also see when you are online.
+  Other signed-in players can see whether you are online or were active in the last hour.
 - Moderators see reports and their evidence.
 - Services that help us run the server: our hosting provider, Cloudflare (connection and
   encryption), Brevo (sending e-mails) and Google Firebase (push notifications in the Android app).

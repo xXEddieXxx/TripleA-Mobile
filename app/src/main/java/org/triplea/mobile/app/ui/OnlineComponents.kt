@@ -14,8 +14,16 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.semantics.contentDescription
+import org.triplea.mobile.protocol.ActivePlayersDto
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -57,8 +65,9 @@ internal fun mapTitle(mapName: String) = displayName(mapName).split(' ').joinToS
 
 private val ROMAN_NUMERAL = Regex("[ivx]+", RegexOption.IGNORE_CASE)
 
-/** Whether two map names mean the same map, loosely like the engine's search: "Capture the Flag" is "capture_the_flag". */
-internal fun sameMap(a: String, b: String) = a.replace('_', ' ').equals(b.replace('_', ' '), ignoreCase = true)
+/** Whether two map names mean the same map, as the engine and the map listing match them (case, spaces, `_` and `-` ignored). */
+internal fun sameMap(a: String, b: String) =
+    org.triplea.mobile.app.maps.MapEntry.normalizeName(a) == org.triplea.mobile.app.maps.MapEntry.normalizeName(b)
 
 internal fun avatarColor(username: String) = AVATAR_COLORS[Math.floorMod(username.hashCode(), AVATAR_COLORS.size)]
 
@@ -74,11 +83,15 @@ internal fun Initial(username: String, size: Dp, modifier: Modifier = Modifier) 
     }
 }
 
+/** The icon every account has until it picks one (the server's column default). */
+private const val DEFAULT_ICON = "emblem:default"
+
 /** The initial with the status dot at the bottom right (none for a null [dot]); a tap runs [onClick] (the profile). */
 @Composable
-internal fun Avatar(username: String, dot: Color?, onClick: () -> kotlin.Unit, size: Dp = 40.dp) {
+internal fun Avatar(username: String, dot: Color?, onClick: () -> kotlin.Unit, size: Dp = 40.dp, icon: String? = null) {
     Box(Modifier.size(size).clickable(onClickLabel = "profile of $username", onClick = onClick)) {
-        Initial(username, size, Modifier.fillMaxSize())
+        // every account has an icon; the default emblem keeps the coloured initial the lists always showed
+        if (icon != null && icon != DEFAULT_ICON) ProfileIcon(icon, username, size) else Initial(username, size, Modifier.fillMaxSize())
         if (dot != null) {
             Box(
                 Modifier.align(Alignment.BottomEnd).size(13.dp)
@@ -196,6 +209,50 @@ internal fun rememberMapPreviews(): Map<String, Path?> {
 @Composable
 internal fun MapThumb(preview: Path?, size: Dp = 56.dp) {
     PreviewImage(rememberPreview(preview, 160), Modifier.size(size))
+}
+
+/** The top bar's active players: a person with a green dot and the count; a tap opens the list. */
+@Composable
+internal fun ActivePlayersIndicator(total: Int, onClick: () -> kotlin.Unit) {
+    Row(
+        Modifier.clickable(onClickLabel = "show active players", onClick = onClick).padding(horizontal = 8.dp, vertical = 6.dp)
+            .semantics { contentDescription = "$total active players" },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box {
+            Icon(Icons.Filled.Person, contentDescription = null, Modifier.size(22.dp))
+            Box(Modifier.align(Alignment.BottomEnd).size(9.dp).background(ONLINE_DOT, CircleShape))
+        }
+        Text("$total", Modifier.padding(start = 4.dp), style = MaterialTheme.typography.labelLarge)
+    }
+}
+
+/** "Active players": who was seen in the last hour or is online; [onAdd] is offered for players who are no friends and have no request yet. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun ActivePlayersSheet(
+    active: ActivePlayersDto,
+    known: Set<String>,
+    enabled: Boolean,
+    onAdd: (String) -> kotlin.Unit,
+    onProfile: (String) -> kotlin.Unit,
+    onDismiss: () -> kotlin.Unit,
+) {
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Text("Active players", Modifier.padding(horizontal = 16.dp, vertical = 4.dp), style = MaterialTheme.typography.titleMedium)
+        if (active.total > active.players.size) {
+            Text("${active.players.size} of ${active.total} shown", Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        LazyColumn(Modifier.padding(bottom = 16.dp)) {
+            items(active.players, key = { it.username }) { player ->
+                Row(Modifier.fillMaxWidth().clickable { onProfile(player.username) }.padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Avatar(player.username, if (player.online) ONLINE_DOT else OFFLINE_DOT, { onProfile(player.username) }, icon = player.icon)
+                    NameAndStatus(player.username, if (player.online) "online" else "active in the last hour")
+                    if (player.username !in known) TextButton(onClick = { onAdd(player.username) }, enabled = enabled) { Text("Add friend") }
+                }
+            }
+        }
+    }
 }
 
 /** A free seat's green: readable on the light and the dark theme. */

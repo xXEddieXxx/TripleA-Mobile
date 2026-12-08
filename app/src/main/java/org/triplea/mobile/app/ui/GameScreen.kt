@@ -382,7 +382,10 @@ fun GameScreen(onQuit: () -> kotlin.Unit, onOpenForum: (GameThread) -> kotlin.Un
     // a spectator has no seat: no game info, orders or take-over, and its own chat channel
     val spectating = (session as? OnlineSession)?.spectating == true
     var infoReload by remember { mutableIntStateOf(0) }
-    val onlineInfo = (session as? OnlineSession)?.takeUnless { spectating }?.let { rememberGameInfo(it, infoReload) }
+    val gameInfo = (session as? OnlineSession)?.let { rememberGameInfo(it, infoReload) }
+    val onlineInfo = gameInfo.takeUnless { spectating }
+    val turnSuffix = playerSuffix(gameInfo, status.playerName)
+    var showPlayers by remember { mutableStateOf(false) }
     // the other humans of the game, whom a game report can name
     val opponents = onlineInfo?.seats?.mapNotNull { it.username?.takeIf { u -> u != me } }?.distinct().orEmpty()
     // a resignation is for good: the AI plays my seats now
@@ -1189,6 +1192,10 @@ fun GameScreen(onQuit: () -> kotlin.Unit, onOpenForum: (GameThread) -> kotlin.Un
                 DropdownMenuItem(text = { Text("Save game") }, onClick = { showMenu = false; showSaveDialog = true })
                 DropdownMenuItem(text = { Text("Settings") }, onClick = { showMenu = false; showSettings = true })
                 DropdownMenuItem(text = { Text("Game info") }, onClick = { showMenu = false; openGameInfo() })
+                if (session is OnlineSession) DropdownMenuItem(
+                    text = { Text("Players") },
+                    onClick = { showMenu = false; if (gameInfo != null) showPlayers = true else toast("Loading players…") },
+                )
                 if (session is OnlineSession && !spectating) {
                     DropdownMenuItem(text = { Text("Standing orders") }, onClick = { showMenu = false; showOrders = true })
                     takeOverNames.forEach { name ->
@@ -1379,6 +1386,7 @@ fun GameScreen(onQuit: () -> kotlin.Unit, onOpenForum: (GameThread) -> kotlin.Un
                         separator = " · ",
                         compact = true,
                         onFlagTap = ::jumpToCapital,
+                        playerSuffix = turnSuffix,
                     )
                 }
             }
@@ -1658,6 +1666,7 @@ fun GameScreen(onQuit: () -> kotlin.Unit, onOpenForum: (GameThread) -> kotlin.Un
                                 large = true,
                                 compact = true,
                                 onFlagTap = ::jumpToCapital,
+                                playerSuffix = turnSuffix,
                             )
                         }
                     },
@@ -1698,7 +1707,8 @@ fun GameScreen(onQuit: () -> kotlin.Unit, onOpenForum: (GameThread) -> kotlin.Un
             )
         }
     }
-    if (showOrders && session is OnlineSession) StandingOrdersSheet(session) { showOrders = false }
+    if (showPlayers && gameInfo != null) PlayersSheet(gameInfo, status.playerName, images) { showPlayers = false }
+    if (showOrders && session is OnlineSession) StandingOrdersSheet(session, autoCasualties = gameInfo?.autoCasualties == true) { showOrders = false }
     takeOverName?.let { name -> if (session is OnlineSession) TakeOverDialog(session, name, onDismiss = { takeOverName = null }, onDone = { infoReload++ }) }
     if (reportGame && session is OnlineSession) {
         val chosen = reportedPlayer ?: opponents.singleOrNull()

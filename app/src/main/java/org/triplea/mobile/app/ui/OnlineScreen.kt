@@ -10,7 +10,9 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -61,6 +63,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Tab
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -112,6 +116,8 @@ import org.triplea.mobile.app.online.OnlineApi
 import org.triplea.mobile.app.online.Social
 import org.triplea.mobile.app.online.TurnCheckWorker
 import org.triplea.mobile.online.client.ServerApi
+import org.triplea.mobile.online.client.ServerException
+import org.triplea.mobile.protocol.ActivePlayersDto
 import org.triplea.mobile.protocol.FriendDto
 import org.triplea.mobile.protocol.GameInfoDto
 import org.triplea.mobile.protocol.LobbyUpdate
@@ -164,6 +170,9 @@ fun OnlineScreen(
     // updates pushed since the running reload started (Main only, in order): newer than what that reload fetches
     val pushed = remember { mutableListOf<LobbyUpdate>() }
     var friends by remember { mutableStateOf<List<FriendDto>>(emptyList()) }
+    // null: a server without /players/active (404) or not loaded yet
+    var active by remember { mutableStateOf<ActivePlayersDto?>(null) }
+    var showActive by remember { mutableStateOf(false) }
     var showJoinByCode by remember { mutableStateOf(false) }
     var showMenu by remember { mutableStateOf(false) }
     var tab by rememberSaveable { mutableIntStateOf(0) }
@@ -172,6 +181,7 @@ fun OnlineScreen(
     val previews = rememberMapPreviews()
 
     var loadJob by remember { mutableStateOf<Job?>(null) }
+    var activeJob by remember { mutableStateOf<Job?>(null) }
 
     /**
      * Runs [call] off the main thread with the spinner on ([runBusy]); success runs [done] on Main. A refused
@@ -198,6 +208,19 @@ fun OnlineScreen(
                 lobbyGames = pushed.fold(lobby) { list, update -> LobbyLists.lobby(list, update, me) }
                 friends = friendList
                 Social.friendsLoaded(friendList)
+                // the indicator is optional and never delays the lists: an older server answers 404 (hidden), other failures keep the last value
+                activeJob?.cancel()
+                activeJob = scope.launch {
+                    active = try {
+                        withContext(Dispatchers.IO) { server.activePlayers() }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: ServerException) {
+                        if (e.status == 404) null else active
+                    } catch (e: Exception) {
+                        active
+                    }
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -209,9 +232,11 @@ fun OnlineScreen(
 
     fun clearLists() {
         loadJob?.cancel()
+        activeJob?.cancel()
         games = emptyList()
         lobbyGames = emptyList()
         friends = emptyList()
+        active = null
     }
 
     /** A lobby or friends change on the server: [call], then the lists again. */
@@ -219,6 +244,11 @@ fun OnlineScreen(
 
     fun open(id: String, spectate: Boolean = false, known: GameInfoDto? = null) = run { server ->
         val game = known ?: server.game(id)
+        // a lobby push (someone joined or is ready) opens the lobby setup; a game that started meanwhile opens as a game
+        if (game.status == "lobby") {
+            scope.launch { onOpenSetup(id) }
+            return@run
+        }
         if (game.status != "running") error("This game is over")
         GameController.startOnline(server, game, username.orEmpty(), spectate)
         scope.launch { onOpenGame() }
@@ -297,6 +327,7 @@ fun OnlineScreen(
                 actions = {
                     val me = username
                     if (me != null) {
+                        active?.takeIf { it.total > 0 && !mustRename }?.let { ActivePlayersIndicator(it.total) { showActive = true } }
                         Box {
                             // my initial opens the account menu, as in most online games
                             IconButton(onClick = { showMenu = true }) {
@@ -376,6 +407,16 @@ fun OnlineScreen(
 
     if (username == null) return
     ModerationDialog()
+    active?.takeIf { showActive }?.let { list ->
+        ActivePlayersSheet(
+            list,
+            known = friends.mapTo(HashSet()) { it.username },
+            enabled = !busy,
+            onAdd = { who -> change { it.requestFriend(who) } },
+            onProfile = { who -> showActive = false; onOpenProfile(who) },
+            onDismiss = { showActive = false },
+        )
+    }
     if (showJoinByCode) {
         JoinByCodeDialog(
             find = { code ->
@@ -483,7 +524,10 @@ private fun ColumnScope.LobbyTab(
     val upcoming = full.filter { it.allowSpectators }
     // running games the server lets me watch; version 0: no save old enough for spectators yet
     val watchable = lobbyGames.filter { it.status == "running" && it.version > 0 }
-    LazyColumn(Modifier.weight(0.5f), verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(vertical = 4.dp)) {
+    // the list wraps its content up to 45 % of the tab; the chat takes all the rest
+    BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) box@{
+    Column {
+    LazyColumn(Modifier.heightIn(max = this@box.maxHeight * 0.45f), verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(vertical = 4.dp)) {
         item(key = "hOpen") { Heading("Open games · ${joinable.size}") }
         if (joinable.isEmpty()) item(key = "none") { EmptyState(Icons.Filled.Public, "No open games right now", Modifier.padding(vertical = 0.dp)) }
         items(joinable, key = { it.id }) { game -> LobbyCard(game, me, previews[game.mapName], enabled = !busy) { onOpenSetup(game.id) } }
@@ -493,8 +537,11 @@ private fun ColumnScope.LobbyTab(
         if (watchable.isNotEmpty()) item(key = "hWatch") { Heading("Live · ${watchable.size}") }
         items(watchable, key = { "w" + it.id }) { game -> WatchCard(game, me, previews[game.mapName], enabled = !busy) { onWatch(game) } }
     }
-    Heading("Lobby chat")
-    ChatPanel("lobby", me, Modifier.weight(0.5f), onOpenProfile = onOpenProfile)
+    Surface(Modifier.weight(1f).fillMaxWidth().padding(top = 8.dp), shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainerLow) {
+        ChatPanel("lobby", me, Modifier.fillMaxSize().padding(10.dp), title = "Lobby chat", onOpenProfile = onOpenProfile)
+    }
+    }
+    }
 }
 
 @Composable
@@ -770,7 +817,7 @@ private fun RequestCard(friend: FriendDto, enabled: Boolean, change: ((ServerApi
     val incoming = friend.status == "incoming"
     Card(Modifier.fillMaxWidth()) {
         Row(Modifier.padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Avatar(friend.username, OFFLINE_DOT, onProfile)
+            Avatar(friend.username, OFFLINE_DOT, onProfile, icon = friend.icon)
             NameAndStatus(friend.username, if (incoming) "wants to be your friend" else "request sent")
             if (incoming) Button(onClick = { change { it.acceptFriend(friend.username) } }, enabled = enabled) { Text("Accept") }
             IconButton(onClick = { change { it.removeFriend(friend.username) } }, enabled = enabled) {
@@ -803,7 +850,7 @@ private fun FriendCard(
     }
     Card(Modifier.fillMaxWidth().clickable(onClick = onChat)) {
         Row(Modifier.padding(start = 10.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Avatar(friend.username, if (activity != null) PLAYING_DOT else if (online) ONLINE_DOT else OFFLINE_DOT, onProfile)
+            Avatar(friend.username, if (activity != null) PLAYING_DOT else if (online) ONLINE_DOT else OFFLINE_DOT, onProfile, icon = friend.icon)
             NameAndStatus(friend.username, status)
             if (unread > 0) Badge { Text("$unread", modifier = Modifier.semantics { contentDescription = "$unread unread" }) }
             IconButton(onClick = onChat) { Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = "chat with ${friend.username}") }

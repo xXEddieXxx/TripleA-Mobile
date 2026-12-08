@@ -50,10 +50,6 @@ import games.strategy.engine.data.properties.StringProperty
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun GameOptionsScreen(data: GameData, onBack: () -> Unit) {
-    // A map that declares an option twice (Suez Crisis, NWO Eastern Front) lists it twice; the LazyColumn keys must be unique.
-    val properties = remember(data) { data.properties.editableProperties.distinct() }
-    val bids = remember(properties) { properties.filter { it.name.endsWith(" bid", ignoreCase = true) } }
-    val others = remember(properties) { properties.filterNot { it.name.endsWith(" bid", ignoreCase = true) } }
     BackHandler(onBack = onBack)
     Scaffold(
         topBar = {
@@ -65,10 +61,27 @@ fun GameOptionsScreen(data: GameData, onBack: () -> Unit) {
             )
         },
     ) { padding ->
-        LazyColumn(Modifier.fillMaxSize().padding(padding), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {
-            item {
+        GameOptionsList(data, readOnly = false, Modifier.padding(padding))
+    }
+}
+
+/** The options of [data]; [readOnly] shows them without controls (the lobby: only the host changes them). */
+@Composable
+fun GameOptionsList(
+    data: GameData,
+    readOnly: Boolean,
+    modifier: Modifier = Modifier,
+    hint: String? = if (readOnly) null else "The rules of this game as the desktop client offers them. The map's defaults are set; changes apply to the new game only.",
+) {
+    // A map that declares an option twice (Suez Crisis, NWO Eastern Front) lists it twice; the LazyColumn keys must be unique.
+    val properties = remember(data) { data.properties.editableProperties.distinct() }
+    val bids = remember(properties) { properties.filter { it.name.endsWith(" bid", ignoreCase = true) } }
+    val others = remember(properties) { properties.filterNot { it.name.endsWith(" bid", ignoreCase = true) } }
+    run {
+        LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {
+            if (hint != null) item {
                 Text(
-                    "The rules of this game as the desktop client offers them. The map's defaults are set; changes apply to the new game only.",
+                    hint,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(bottom = 6.dp),
@@ -79,12 +92,12 @@ fun GameOptionsScreen(data: GameData, onBack: () -> Unit) {
             }
             if (bids.isNotEmpty()) {
                 item { SectionTitle("Bids (PUs a nation may spend before round 1; 0 = no bid)") }
-                items(bids, key = { it.name }) { PropertyRow(it) }
+                items(bids, key = { it.name }) { PropertyRow(it, readOnly) }
                 item { HorizontalDivider(Modifier.padding(vertical = 8.dp)) }
             }
             if (others.isNotEmpty()) {
                 item { SectionTitle("Rules") }
-                items(others, key = { it.name }) { PropertyRow(it) }
+                items(others, key = { it.name }) { PropertyRow(it, readOnly) }
             }
         }
     }
@@ -96,7 +109,7 @@ private fun SectionTitle(text: String) {
 }
 
 @Composable
-private fun PropertyRow(property: IEditableProperty<*>) {
+private fun PropertyRow(property: IEditableProperty<*>, readOnly: Boolean) {
     Row(
         Modifier.fillMaxWidth().padding(vertical = 3.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -111,19 +124,19 @@ private fun PropertyRow(property: IEditableProperty<*>) {
         when (property) {
             is BooleanProperty -> {
                 var value by remember(property) { mutableStateOf(property.value) }
-                Switch(checked = value, onCheckedChange = { value = it; property.value = it })
+                Switch(checked = value, enabled = !readOnly, onCheckedChange = { value = it; property.value = it })
             }
             is NumberProperty -> {
                 var value by remember(property) { mutableIntStateOf(property.value) }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = { if (value > property.min) { value -= 1; property.value = value } }, enabled = value > property.min) {
+                    IconButton(onClick = { if (value > property.min) { value -= 1; property.value = value } }, enabled = !readOnly && value > property.min) {
                         Icon(Icons.Filled.Remove, contentDescription = "less")
                     }
                     Text(value.toString(), style = MaterialTheme.typography.titleMedium, modifier = Modifier.width(36.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-                    IconButton(onClick = { if (value < property.max) { value += 1; property.value = value } }, enabled = value < property.max) {
+                    IconButton(onClick = { if (value < property.max) { value += 1; property.value = value } }, enabled = !readOnly && value < property.max) {
                         Icon(Icons.Filled.Add, contentDescription = "more")
                     }
-                    if (property.max - property.min >= 20) {
+                    if (!readOnly && property.max - property.min >= 20) {
                         TextButton(onClick = {
                             value = (value + 10).coerceAtMost(property.max)
                             property.value = value
@@ -137,6 +150,7 @@ private fun PropertyRow(property: IEditableProperty<*>) {
                     value = value,
                     onValueChange = { value = it; if (property.validate(it)) property.value = it },
                     singleLine = true,
+                    readOnly = readOnly,
                     modifier = Modifier.width(150.dp),
                 )
             }
@@ -147,3 +161,24 @@ private fun PropertyRow(property: IEditableProperty<*>) {
 
 @Suppress("unused")
 private val unusedArrangement = Arrangement.Top
+
+/** The rules of an online game: the host edits and applies them ([applyBlocked]: why that is not possible now), everyone else sees them. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun OnlineRulesPage(data: GameData, editable: Boolean, applyBlocked: String?, onBack: () -> Unit, onApply: (Map<String, String>) -> Unit) {
+    BackHandler(onBack = onBack)
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("Rules") },
+                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "back") } },
+                actions = { if (editable) TextButton(onClick = { onApply(changedRules(data)) }, enabled = applyBlocked == null) { Text("Apply") } },
+            )
+        },
+    ) { padding ->
+        GameOptionsList(
+            data, readOnly = !editable, Modifier.padding(padding),
+            hint = if (editable) applyBlocked ?: "Apply saves them for everyone; everyone's Ready is reset." else null,
+        )
+    }
+}

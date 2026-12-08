@@ -832,6 +832,8 @@ internal fun PlayerHeader(
     /** Flag and nation, then round and resources sharing one line; the step lives elsewhere on the phone layout. */
     compact: Boolean = false,
     onFlagTap: (() -> kotlin.Unit)? = null,
+    /** The online player of the nation to move, e.g. " · mino". */
+    playerSuffix: String = "",
 ) {
     val flag = remember(status.playerName, images) {
         if (status.playerName.isBlank()) null
@@ -855,8 +857,8 @@ internal fun PlayerHeader(
         }
         Column {
             Text(
-                if (compact) status.playerName.ifBlank { gameName }
-                else if (status.round > 0) "Round ${status.round}$separator${status.playerName}" else gameName,
+                if (compact) status.playerName.ifBlank { gameName } + playerSuffix
+                else if (status.round > 0) "Round ${status.round}$separator${status.playerName}$playerSuffix" else gameName,
                 style = if (large || compact) MaterialTheme.typography.titleMedium else MaterialTheme.typography.labelLarge,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,

@@ -25,7 +25,11 @@ class TripleAMessagingService : FirebaseMessagingService() {
         if (Notifications.inForeground() && Social.api != null) return
         val gameId = message.data["gameId"] ?: return
         val notification = message.notification ?: return
-        val channel = if (message.data["kind"] == "turn") Notifications.TURNS else Notifications.BATTLE
+        val channel = when (message.data["kind"]) {
+            "turn", "game_start" -> Notifications.TURNS
+            "lobby_join", "lobby_ready" -> Notifications.LOBBY
+            else -> Notifications.BATTLE
+        }
         Notifications.show(this, channel, gameId, notification.title.orEmpty(), notification.body.orEmpty(), gameId)
     }
 

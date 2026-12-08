@@ -300,6 +300,19 @@ class ServerApiTest {
     }
 
     @Test
+    fun `active players`() {
+        store.tokens = TokensDto("a1", "r1", 900, "alice")
+        server.enqueue(json(200, """{"total":3,"players":[{"username":"bob","icon":"flag:Germans","online":true},{"username":"carol"}]}"""))
+        server.enqueue(json(404, """{"error":"Not found"}"""))
+
+        val active = api.activePlayers()
+        assertThat(active.total).isEqualTo(3)
+        assertThat(active.players.map { it.username to it.online }).containsExactly("bob" to true, "carol" to false)
+        assertThat(server.takeRequest().url.encodedPath).isEqualTo("/players/active")
+        assertThat((runCatching { api.activePlayers() }.exceptionOrNull() as ServerException).status).isEqualTo(404)
+    }
+
+    @Test
     fun `friends, blocks and chat`() {
         store.tokens = TokensDto("a1", "r1", 900, "alice")
         server.enqueue(json(200, """[{"username":"bob","status":"incoming","online":false}]"""))

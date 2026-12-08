@@ -88,6 +88,10 @@ data class CreateGameRequest(
     val allowSpectators: Boolean = true,
     val rated: Boolean = false,
     val abandonAfterDays: Int = 30,
+    /** v4: game options (the map's editable properties) that differ from the game's defaults, name to value. */
+    val options: Map<String, String> = emptyMap(),
+    /** v4: every player's out-of-turn casualty choices are answered at once by their standing order (cheapest first when the player has no order). */
+    val autoCasualties: Boolean = true,
 )
 
 /** Deprecated: no effect any more (there are no clocks); kept for compatibility. */
@@ -183,6 +187,10 @@ data class GameInfoDto(
     val unlocks: Map<String, List<String>> = emptyMap(),
     val abandonAfterDays: Int = 30,
     val waitingSince: Map<String, Long> = emptyMap(),
+    /** The game options that differ from the game's defaults (see [CreateGameRequest.options]). */
+    val options: Map<String, String> = emptyMap(),
+    /** See [CreateGameRequest.autoCasualties]. */
+    val autoCasualties: Boolean = true,
 )
 
 /** v3: the player to move in a running game: [nation], its player's [username] (null if none) and whether the [ai] plays it. */
@@ -205,6 +213,9 @@ data class UpdateGameRequest(
     val allowSpectators: Boolean? = null,
     val rated: Boolean? = null,
     val abandonAfterDays: Int? = null,
+    /** Replaces the game options as a whole (see [CreateGameRequest.options]); null keeps them. */
+    val options: Map<String, String>? = null,
+    val autoCasualties: Boolean? = null,
 )
 
 /**
@@ -251,7 +262,21 @@ data class FriendDto(
     val activity: String? = null,
     val lastSeen: Long? = null,
     val channel: String? = null,
+    /** Their profile icon id (any status); null from a server that does not send it. */
+    val icon: String? = null,
 )
+
+/** A signed-in player seen in the last hour or online now (GET /players/active); no exact time is shared. */
+@Serializable
+data class ActivePlayerDto(
+    val username: String,
+    val icon: String? = null,
+    val online: Boolean = false,
+)
+
+/** GET /players/active: [total] active players, [players] the first 50 (online first, then most recently seen). */
+@Serializable
+data class ActivePlayersDto(val total: Int, val players: List<ActivePlayerDto>)
 
 @Serializable
 data class FriendRequest(val username: String)

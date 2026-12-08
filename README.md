@@ -95,7 +95,9 @@ every few weeks with a changelog on the
 rebuilt automatically from every change, so it always has the newest features but may also have
 new bugs. The **multiplayer beta** ("TripleA Beta") tests live online multiplayer
 before it reaches the release: it installs next to the normal app with its own saves and settings,
-and you sign in with your online account. If something breaks, please
+and you sign in with your online account. There, battle losses are picked for you (cheapest units
+first) unless the game's creator turns *Automatic casualties* off, and a notification tells you
+whenever a decision waits for you while the app is closed. If something breaks, please
 [open an issue](https://github.com/xXEddieXxx/TripleA-Mobile/issues) and tell us which map you
 played, which version (see *About*) and what happened.
 
