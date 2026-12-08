@@ -1,0 +1,114 @@
+name: Android beta build
+
+# Builds the beta APK (package org.triplea.mobile.beta, "TripleA Beta") on every push to
+# multiplayer-beta (and on demand) and publishes it as the rolling "beta" pre-release:
+# https://github.com/<owner>/<repo>/releases/tag/beta
+# Signing: same optional DEV_KEYSTORE_B64 secret as android.yml.
+
+on:
+  push:
+    # not "beta": that name is the rolling pre-release's tag, a branch of that name is ambiguous
+    branches: [multiplayer-beta]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: beta-build
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      # ubuntu-latest ships the Android SDK (ANDROID_HOME is set); accepting the licenses lets the
+      # Android Gradle plugin download the platform and build tools it needs by itself
+      - name: Android SDK licenses
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+
+      - name: Gradle
+        uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4.4.3
+
+      - name: Stable debug key (optional secret)
+        id: key
+        env:
+          DEV_KEYSTORE_B64: ${{ secrets.DEV_KEYSTORE_B64 }}
+        run: |
+          # secrets cannot be tested in an "if:", so the check happens in the shell
+          if [ -n "$DEV_KEYSTORE_B64" ]; then
+            # app/build.gradle.kts signs debug builds with this file when it exists
+            echo "$DEV_KEYSTORE_B64" | base64 -d > dev.keystore
+            echo "using the stored debug keystore"
+            echo "fixed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "no DEV_KEYSTORE_B64 secret: a fresh debug key is generated for this run"
+            echo "fixed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Engine, online and app tests
+        run: |
+          chmod +x gradlew
+          ./gradlew :engine:test :protocol:test :online:test :online-client:test :app:testDebugUnitTest --no-daemon
+
+      - name: Build debug APK
+        run: |
+          SHORT=$(git rev-parse --short HEAD)
+          DATE=$(date -u +%Y%m%d)
+          # one date for the version and the file name: the in-app updater compares the two
+          echo "BUILD_DATE=$DATE" >> "$GITHUB_ENV"
+          # the version shown under "About": beta builds carry their date and commit
+          ./gradlew :app:assembleDebug --no-daemon -PBETA=true -PAPP_VERSION="beta-${DATE}-${SHORT}"
+
+      - name: Name the file
+        id: name
+        run: |
+          SHORT=$(git rev-parse --short HEAD)
+          FILE="triplea-mobile-beta-${BUILD_DATE}-${SHORT}.apk"
+          cp app/build/outputs/apk/debug/app-debug.apk "$FILE"
+          # a second copy with a fixed name, so the README can link the newest build directly
+          cp app/build/outputs/apk/debug/app-debug.apk triplea-mobile-beta.apk
+          echo "file=$FILE" >> "$GITHUB_OUTPUT"
+          echo "short=$SHORT" >> "$GITHUB_OUTPUT"
+          # the signing key's fingerprint goes into the release notes, so a failed install
+          # ("App not installed") can be traced to a key that differs from the installed build
+          APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+          FP=$("$APKSIGNER" verify --print-certs "$FILE" | grep -m1 "SHA-256" | sed 's/.*: //')
+          echo "fingerprint=$FP" >> "$GITHUB_OUTPUT"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.name.outputs.file }}
+          path: ${{ steps.name.outputs.file }}
+          retention-days: 30
+
+      - name: Move the beta tag to this commit
+        run: |
+          git tag -f beta
+          git push -f origin beta
+
+      - name: Publish rolling beta release
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
+        with:
+          tag_name: beta
+          name: Beta build
+          prerelease: true
+          body: |
+            Automatic build of `multiplayer-beta` at ${{ steps.name.outputs.short }} (${{ github.event.head_commit.message }}).
+
+            Signing key (SHA-256): `${{ steps.name.outputs.fingerprint }}`
+            ${{ steps.key.outputs.fixed == 'true' && 'Signed with the stored dev key: installs over every earlier beta build.' || 'Signed with a one-off key: uninstall any earlier beta build first (on a Pixel also inside the Private Space), or set the DEV_KEYSTORE_B64 secret so all builds share one key.' }}
+            The beta installs next to the normal app: it has its own package and its own local data, and uses the same online account.
+            The official releases are at https://github.com/${{ github.repository }}/releases/latest.
+          files: |
+            ${{ steps.name.outputs.file }}
+            triplea-mobile-beta.apk

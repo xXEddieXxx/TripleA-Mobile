@@ -42,7 +42,7 @@ class AppUpdaterTest {
 
     @Test
     fun officialReleaseTakesTheVersionFromTheTag() {
-        val parsed = AppUpdater.parseRelease(release("v0.4.2", asset("triplea-mobile-0.4.2.apk", "aa"), asset("triplea-mobile.apk", "aa")), dev = false)
+        val parsed = AppUpdater.parseRelease(release("v0.4.2", asset("triplea-mobile-0.4.2.apk", "aa"), asset("triplea-mobile.apk", "aa")), channel = null)
         assertEquals(AppRelease("0.4.2", "https://github.com/x/triplea-mobile.apk", 100, "aa"), parsed)
     }
 
@@ -54,7 +54,7 @@ class AppUpdaterTest {
             asset("triplea-mobile-dev-20261113-f12db3d.apk", "new"),
             asset("triplea-mobile-dev.apk", "new"),
         )
-        val parsed = AppUpdater.parseRelease(json, dev = true)
+        val parsed = AppUpdater.parseRelease(json, channel = "dev")
         assertEquals("dev-20261113-f12db3d", parsed?.version)
         // the dated file: a later push replaces triplea-mobile-dev.apk, not this one
         assertEquals("https://github.com/x/triplea-mobile-dev-20261113-f12db3d.apk", parsed?.url)
@@ -63,14 +63,32 @@ class AppUpdaterTest {
     @Test
     fun unsafeOrIncompleteAssetsAreNotOffered() {
         // no checksum, also an explicit null
-        assertNull(AppUpdater.parseRelease(release("v0.4.2", asset("triplea-mobile.apk", null)), dev = false))
-        assertNull(AppUpdater.parseRelease(JSONObject("""{"tag_name":"v0.4.2","assets":[{"name":"triplea-mobile.apk","size":1,"browser_download_url":"https://x/a","digest":null}]}"""), dev = false))
+        assertNull(AppUpdater.parseRelease(release("v0.4.2", asset("triplea-mobile.apk", null)), channel = null))
+        assertNull(AppUpdater.parseRelease(JSONObject("""{"tag_name":"v0.4.2","assets":[{"name":"triplea-mobile.apk","size":1,"browser_download_url":"https://x/a","digest":null}]}"""), channel = null))
         // not https
-        assertNull(AppUpdater.parseRelease(release("v0.4.2", asset("triplea-mobile.apk", "aa", url = "http://x/a.apk")), dev = false))
+        assertNull(AppUpdater.parseRelease(release("v0.4.2", asset("triplea-mobile.apk", "aa", url = "http://x/a.apk")), channel = null))
         // no size
-        assertNull(AppUpdater.parseRelease(release("v0.4.2", asset("triplea-mobile.apk", "aa", size = 0)), dev = false))
+        assertNull(AppUpdater.parseRelease(release("v0.4.2", asset("triplea-mobile.apk", "aa", size = 0)), channel = null))
         // dev APK without its dated twin
-        assertNull(AppUpdater.parseRelease(release("dev", asset("triplea-mobile-dev.apk", "aa")), dev = true))
+        assertNull(AppUpdater.parseRelease(release("dev", asset("triplea-mobile-dev.apk", "aa")), channel = "dev"))
+    }
+
+    @Test
+    fun betaChannelOnlyKnowsBetaBuilds() {
+        assertEquals("beta", AppUpdater.channelOf("beta-20261208-abc1234"))
+        assertEquals("dev", AppUpdater.channelOf("dev-20261208-abc1234"))
+        assertNull(AppUpdater.channelOf("0.4.2"))
+        assertTrue(AppUpdater.isNewer("beta-20261209-abc1234", "beta-20261208-abc1234"))
+        assertFalse(AppUpdater.isNewer("beta-20261208-bbb1234", "beta-20261208-abc1234"))
+        assertFalse(AppUpdater.isNewer("dev-20261209-abc1234", "beta-20261208-abc1234"))
+        assertFalse(AppUpdater.isNewer("beta-20261209-abc1234", "dev-20261208-abc1234"))
+        assertFalse(AppUpdater.isNewer("0.5.0", "beta-20261208-abc1234"))
+        assertEquals("abc1234" to "def5678", AppUpdater.compareRefs("beta-20261208-abc1234", "beta-20261209-def5678"))
+        assertNull(AppUpdater.compareRefs("beta-20261208-abc1234", "dev-20261209-def5678"))
+        val json = release("beta", asset("triplea-mobile-beta-20261209-def5678.apk", "n"), asset("triplea-mobile-beta.apk", "n"))
+        assertEquals("beta-20261209-def5678", AppUpdater.parseRelease(json, channel = "beta")?.version)
+        // the dev asset is not the beta's
+        assertNull(AppUpdater.parseRelease(release("dev", asset("triplea-mobile-dev.apk", "n"), asset("triplea-mobile-dev-20261209-def5678.apk", "n")), channel = "beta"))
     }
 
     @Test

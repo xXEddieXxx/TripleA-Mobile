@@ -307,6 +307,13 @@ own debug builds install over the GitHub dev builds too.
   merges and `ci`/`docs`/`chore`/... housekeeping; `feat:` shows as New, `fix:` as Fixed. Commit
   titles are therefore what players read. A failed check retries after an hour.
   Android installs it only when it is signed with the installed app's key.
+- Beta build: `-PBETA=true` (with `-PAPP_VERSION=beta-<date>-<sha>`) turns the debug build into
+  "TripleA Beta": package `org.triplea.mobile.beta` (`applicationIdSuffix`), launcher label via the
+  manifest placeholder `appLabel`, so it installs next to the normal app with its own local data
+  (saves, settings, login). `google-services.json` is applied only when it lists a client for the
+  build's package, else the beta runs without push. The updater derives its channel from the version
+  prefix (`dev-` -> `releases/tags/dev`, `beta-` -> `releases/tags/beta` with `triplea-mobile-beta.apk`,
+  otherwise official); a channel never offers another channel's builds.
 - Post pictures load over https only; the session cookie goes with forum-hosted pictures only.
   The Markdown preview escapes the player's text before it adds its own tags.
 - Play by Forum: each forum's session cookie is stored encrypted (Android Keystore AES-GCM),

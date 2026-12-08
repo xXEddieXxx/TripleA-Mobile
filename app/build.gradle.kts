@@ -3,9 +3,18 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
+// -PBETA=true makes the debug build "TripleA Beta": own package id (installs next to the normal app), own label and
+// own local data, updated from the rolling `beta` release.
+val beta = providers.gradleProperty("BETA").orNull == "true"
+
 // Push (debug builds) needs the Firebase config, which is never committed (.gitignore). Without it the app builds and
-// runs without push: PushPlatform finds no FirebaseApp and gives no token.
-if (file("google-services.json").exists()) apply(plugin = "com.google.gms.google-services")
+// runs without push: PushPlatform finds no FirebaseApp and gives no token. The file must list a client for the
+// build's package (the beta has its own), else the plugin fails the build and the build goes without push.
+val googleServices = file("google-services.json")
+val pushPackage = if (beta) "org.triplea.mobile.beta" else "org.triplea.mobile"
+if (googleServices.exists() && Regex(""""package_name"\s*:\s*"${Regex.escape(pushPackage)}"""").containsMatchIn(googleServices.readText())) {
+    apply(plugin = "com.google.gms.google-services")
+}
 
 android {
     namespace = "org.triplea.mobile.app"
@@ -13,6 +22,9 @@ android {
 
     defaultConfig {
         applicationId = "org.triplea.mobile"
+        if (beta) applicationIdSuffix = ".beta"
+        manifestPlaceholders["appLabel"] = if (beta) "TripleA Beta" else "@string/app_name"
+        manifestPlaceholders["appIcon"] = if (beta) "@mipmap/ic_launcher_beta" else "@mipmap/ic_launcher"
         minSdk = 29
         targetSdk = 37
         // Set by the workflows: the release workflow passes the version it publishes (0.2.0 ->

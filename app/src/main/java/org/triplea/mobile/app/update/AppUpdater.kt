@@ -79,7 +79,7 @@ object AppUpdater {
     }
 
     /** Builds from a developer's machine have no channel to update from. */
-    val canUpdate: Boolean get() = installedVersion.startsWith("dev-") || parseVersion(installedVersion) != null
+    val canUpdate: Boolean get() = channelOf(installedVersion) != null || parseVersion(installedVersion) != null
 
     /** The version the user chose to skip; it is not advertised again, a later one is. */
     val skippedVersion: String? get() = prefs.getString("skipped", null)
@@ -252,9 +252,9 @@ object AppUpdater {
     private fun isNewer(version: String): Boolean = version != skippedVersion && isNewer(version, installedVersion)
 
     private fun fetchNewest(): AppRelease? {
-        val dev = installedVersion.startsWith("dev-")
-        val json = JSONObject(MapDownloadManager.fetchText(if (dev) "$API/tags/dev" else "$API/latest"))
-        return parseRelease(json, dev)
+        val channel = channelOf(installedVersion)
+        val json = JSONObject(MapDownloadManager.fetchText(if (channel != null) "$API/tags/$channel" else "$API/latest"))
+        return parseRelease(json, channel)
     }
 
     private fun toJson(release: AppRelease) = JSONObject()
@@ -274,9 +274,12 @@ object AppUpdater {
 
     // ---- pure parts, unit tested --------------------------------------------------------------
 
-    /** The git refs to compare: release tags (`v0.4.0...v0.4.2`) or the commits of two dev builds. */
+    /** The rolling pre-release a version belongs to (`dev-…`, `beta-…`); null for official and local builds. */
+    internal fun channelOf(version: String): String? = listOf("dev", "beta").firstOrNull { version.startsWith("$it-") }
+
+    /** The git refs to compare: release tags (`v0.4.0...v0.4.2`) or the commits of two builds of one channel. */
     internal fun compareRefs(installed: String, candidate: String): Pair<String, String>? {
-        if (installed.startsWith("dev-") && candidate.startsWith("dev-")) {
+        if (channelOf(installed) != null && channelOf(installed) == channelOf(candidate)) {
             val commit = { v: String -> v.substringAfterLast('-').takeIf { Regex("[0-9a-f]{7,40}").matches(it) } }
             return (commit(installed) ?: return null) to (commit(candidate) ?: return null)
         }
@@ -315,12 +318,13 @@ object AppUpdater {
     internal fun parseVersion(version: String): List<Int>? =
         Regex("""v?(\d+)\.(\d+)\.(\d+)""").matchEntire(version.trim())?.groupValues?.drop(1)?.map { it.toInt() }
 
-    /** Release builds compare version numbers; dev builds (`dev-<yyyyMMdd>-<commit>`) the day. */
+    /** Release builds compare version numbers; dev and beta builds (`dev-<yyyyMMdd>-<commit>`) the day, within their channel. */
     internal fun isNewer(candidate: String, installed: String): Boolean {
-        if (installed.startsWith("dev-")) {
-            val day = { v: String -> v.removePrefix("dev-").substringBefore('-') }
-            // a build of the same day may be older (all dev builds share one versionCode): wait for the next day
-            return candidate.startsWith("dev-") && day(candidate) > day(installed)
+        val channel = channelOf(installed)
+        if (channel != null) {
+            val day = { v: String -> v.removePrefix("$channel-").substringBefore('-') }
+            // a build of the same day may be older (all builds of a channel share one versionCode): wait for the next day
+            return candidate.startsWith("$channel-") && day(candidate) > day(installed)
         }
         val a = parseVersion(candidate) ?: return false
         val b = parseVersion(installed) ?: return false
@@ -332,10 +336,11 @@ object AppUpdater {
      * for the dev release the dated asset with the same checksum as `triplea-mobile-dev.apk`
      * (`triplea-mobile-dev-<date>-<commit>.apk`, its name is the version).
      */
-    internal fun parseRelease(json: JSONObject, dev: Boolean): AppRelease? {
+    internal fun parseRelease(json: JSONObject, channel: String?): AppRelease? {
+        val dev = channel != null
         val assets = json.optJSONArray("assets") ?: return null
         val all = (0 until assets.length()).mapNotNull { assets.optJSONObject(it) }
-        val apk = all.firstOrNull { it.optString("name") == if (dev) "triplea-mobile-dev.apk" else "triplea-mobile.apk" } ?: return null
+        val apk = all.firstOrNull { it.optString("name") == if (dev) "triplea-mobile-$channel.apk" else "triplea-mobile.apk" } ?: return null
         // no checksum, no offer: every APK is checked before it reaches the installer
         val digest = digestOf(apk) ?: return null
         // dev: the dated twin, which a later push does not replace (the rolling file would no

@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- "BETA" ribbon on the beta build's launcher icon; the letters are paths, a vector has no text. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="64dp"
+    android:height="20dp"
+    android:viewportWidth="64"
+    android:viewportHeight="20">
+    <path
+        android:fillColor="#C62828"
+        android:pathData="M2,0 h60 a2,2 0 0 1 2,2 v16 a2,2 0 0 1 -2,2 h-60 a2,2 0 0 1 -2,-2 v-16 a2,2 0 0 1 2,-2 z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M8,4 h6 a3,3 0 0 1 0,6 a3,3 0 0 1 0,6 h-6 z M10.5,6 h3 a1.5,1.5 0 0 1 0,3 h-3 z M10.5,11 h3 a1.5,1.5 0 0 1 0,3 h-3 z
+            M21,4 h9 v2 h-6.5 v3 h5.5 v2 h-5.5 v3 h6.5 v2 h-9 z
+            M34,4 h9 v2 h-3.25 v10 h-2.5 v-10 h-3.25 z
+            M47,16 L50.5,4 H52.5 L56,16 H53.4 L52.6,13 H50.4 L49.6,16 z M50.9,11 L51.5,8 L52.1,11 z" />
+</vector>

@@ -12,6 +12,8 @@ The classic <a href="https://github.com/triplea-game/triplea">TripleA</a> board 
   &nbsp;·&nbsp;
   <a href="https://github.com/xXEddieXxx/TripleA-Mobile/releases/download/dev/triplea-mobile-dev.apk">🧪 Dev build</a>
   &nbsp;·&nbsp;
+  <a href="https://github.com/xXEddieXxx/TripleA-Mobile/releases/download/beta/triplea-mobile-beta.apk">🌐 Multiplayer beta</a>
+  &nbsp;·&nbsp;
   <a href="https://buymeacoffee.com/xeddie">☕ Buy me a coffee</a>
 </p>
 
@@ -87,11 +89,13 @@ in-app purchases.
 5. **Play online.** Tap *Multiplayer* > *Play by Forum* and sign in with your forum account. Before your first
    forum game, register your email at the dice server (the app links to its page).
 
-There are two downloads. The **release** is the version to play: tested, signed, and updated
+There are three downloads. The **release** is the version to play: tested, signed, and updated
 every few weeks with a changelog on the
 [releases page](https://github.com/xXEddieXxx/TripleA-Mobile/releases). The **dev build** is
 rebuilt automatically from every change, so it always has the newest features but may also have
-new bugs. If something breaks, please
+new bugs. The **multiplayer beta** ("TripleA Beta") is built from every change to live online
+multiplayer: it installs next to the normal app with its own saves and settings, and you sign in
+with your online account. If something breaks, please
 [open an issue](https://github.com/xXEddieXxx/TripleA-Mobile/issues) and tell us which map you
 played, which version (see *About*) and what happened.
 
