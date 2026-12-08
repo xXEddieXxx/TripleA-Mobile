@@ -93,9 +93,9 @@ There are three downloads. The **release** is the version to play: tested, signe
 every few weeks with a changelog on the
 [releases page](https://github.com/xXEddieXxx/TripleA-Mobile/releases). The **dev build** is
 rebuilt automatically from every change, so it always has the newest features but may also have
-new bugs. The **multiplayer beta** ("TripleA Beta") is built from every change to live online
-multiplayer: it installs next to the normal app with its own saves and settings, and you sign in
-with your online account. If something breaks, please
+new bugs. The **multiplayer beta** ("TripleA Beta") tests live online multiplayer
+before it reaches the release: it installs next to the normal app with its own saves and settings,
+and you sign in with your online account. If something breaks, please
 [open an issue](https://github.com/xXEddieXxx/TripleA-Mobile/issues) and tell us which map you
 played, which version (see *About*) and what happened.
 

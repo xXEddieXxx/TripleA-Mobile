@@ -50,6 +50,9 @@ Notable changes compared to the desktop engine:
 - `MapData.getTerritoryAt` takes a filter for the current game's territory names: a map folder
   shared by several games (world_at_war) has polygons of other games on top of this game's ones,
   which otherwise swallow the tap ("Lower Burma" over "Burma").
+- `InstalledMap.findContentRoot` prefers the closest folder with a `polygons.txt` that also has
+  `baseTiles`: the cybertank repo ships a stray copy of its text files above the real `map/`
+  folder, and desktop's closest-only rule finds no unit images there.
 - `AbstractAi.movePause` / `combatStepPause` skip the pause while a hidden nation (map
   `isHidden`) plays its own step; desktop pauses for them too, which held 11_rings' helper
   nation `none` for about two minutes before the first human turn.
@@ -317,6 +320,11 @@ own debug builds install over the GitHub dev builds too.
   build's package, else the beta runs without push. The updater derives its channel from the version
   prefix (`dev-` -> `releases/tags/dev`, `beta-` -> `releases/tags/beta` with `triplea-mobile-beta.apk`,
   otherwise official); a channel never offers another channel's builds.
+- Usage statistics (`stats/UsagePing`): at most once per local day, on app start, while the Settings
+  switch *Send anonymous usage statistics* is on (default on), the app POSTs
+  `{"platform":"android","appVersion":"<versionName>"}` to `https://play.triplea-mobile.de/stats/ping`
+  (10 s timeouts, off the main thread). No identifier, account or device data is sent; the day is
+  stored only after a 2xx answer, failures are silent and retried at the next start.
 - Post pictures load over https only; the session cookie goes with forum-hosted pictures only.
   The Markdown preview escapes the player's text before it adds its own tags.
 - Play by Forum: each forum's session cookie is stored encrypted (Android Keystore AES-GCM),
@@ -389,32 +397,25 @@ the game; a human seat on a phone is played through JSON messages (`protocol/`):
   3. Read that file and copy it to `protocol/src/test/resources/golden/`.
 
   A golden file that was released is never edited.
-- **Clocks** (milestone 3b, protocol v3): a game may have a time control (`CreateGameRequest.timeControl`:
-  blitz, rapid or correspondence, plus `aiTakesOver` and `resignAfterMissedTurns`). Every clock is per
-  turn: it is full again at the start of each of the player's turns (blitz 3–10 min, rapid 15–60 min,
-  daily 1–14 days, plus the increment per answered question within the turn); no game has a limit on its
-  whole length. It runs only in the player's own turn; decisions out of turn have their window (see
-  "Push and defender notices") off the clock. The setup screen labels them "min/turn". The server sends
-  `Clock` (remaining time per player, whose clock runs, its deadline) and sets `Question.deadline`.
-  When a clock runs out the server answers the open question itself (`Done` for phase questions,
-  the engine default otherwise), so the rest of the turn ends, then the AI plays the seat until the
-  player comes back (an accepted answer, game chat, or `POST /games/{id}/back`, the app's "I'm back";
-  an empty clock gets 60 s for the rest of that turn, the next turn brings a full clock).
-  In the app, `SocialConnection` passes every `Clock` to `Social.clocks` for the clock bar.
-  The online game screen shows a clock bar (`OnlinePanels.kt`: every player's time, the running one
-  counting down from `deadline`, and "AI is playing your seat" when `GET /games/{id}` lists one of
-  the user's seats as an AI; "Resigned" when `SeatDto.resigned`), a "Standing orders" sheet and, in
-  correspondence games, "Vacation".
-  The server never says that it answered a question itself. `GameConnection` therefore watches the
-  game's `Clock`s, which name their question (`Clock.questionId`; question ids only grow): the
-  server stops a question's clock when it closes (naming it) and starts the next one's (naming that).
-  A stopped clock closes its question and every older one, a running clock every older one; then
-  `Listener.questionExpired` cancels the dialog without an answer. Other Clocks (vacation, time
-  travel, the reconnect catch-up) name the question open at the moment they are sent, or none, so one
-  that arrives out of order never closes the open question. A defender's window runs on no clock: its
-  `DefenderNoticeClosed`, which the game socket gets too, closes it if it is the open question (only that
-  one: a reloaded game may close the notice and send the same question again). Only games
-  without clocks also fall back to the device's time: `Question.deadline` + 2 s.
+- **No clocks** (no-clocks plan, 2026-12-08; replaces the clocks of milestone 3b): a game has no turn
+  timers. `CreateGameRequest.timeControl` is only a pace preference (`TimeControlDto.type` `live`,
+  `hours` or `daily`, null = "No preference"; the old `blitz`, `rapid` and `correspondence` of old
+  games are shown as their own labels, `paceLabel` in `OnlineSetupScreen.kt`). The setup screen has a pace
+  chip (a menu) and "More" with "Abandoned after 30 days" (`abandonAfterDays` 30 or 0, on by default) and
+  "Spectators"; "AI takes over" and "Resign after missed turns" are gone, and Rated needs no pace. The
+  cards show "Your turn · Live" (the pace when set), never a running time. A teammate (same team, not
+  resigned) whose oldest open question waits 72 h or more (`GameInfoDto.waitingSince`, username to
+  epoch ms) gets a "Take over <name>" entry in the game menu (`takeOverNames` in `GameScreen.kt`) with a
+  confirm dialog (`TakeOverDialog`): `ServerApi.takeOver` = `POST /games/{id}/take-over`, 403 not allowed or
+  too early, 409 not running; the server moves all of the player's seats and counts them as resigned. The
+  server sends no `Clock` any more and `/vacation` and `/back` are no-ops, so the app has no vacation, "I'm
+  back", clock bar, header timer, clock-skew correction or countdown in the defender banner; `Social` ignores a `Clock`.
+  The online game screen has a "Standing orders" sheet.
+  The server never says that it answered a question itself. A defender's window (the only question the
+  server answers on its own) is closed by its `DefenderNoticeClosed`, which the game socket gets too: it closes
+  the dialog if it is the open question (only that one: a reloaded game may close the notice and send the same
+  question again); otherwise `Question.deadline` + 2 s on the device's time. (`GameConnection` still contains
+  the former `Clock`-based expiry; no current server triggers it.)
   All server calls go through `OnlineApi.forUrl`, one `ServerApi` per process, because refresh tokens
   are single-use and two instances refreshing at once would log the user out.
 - **Spectators** (milestone 3b, protocol v3): the Online screen's Lobby tab lists the running games
@@ -426,8 +427,8 @@ the game; a human seat on a phone is played through JSON messages (`protocol/`):
   `Question`; the server sends it none, so `pending` stays empty. The server sends spectators each
   `GameVersion` and its events `spectator_delay_versions` (3) saves late, and the final state at once
   when the game ends. `WatchRefused` closes the connection. The chat sheet uses channel
-  `spectate:<id>` (the users watching right now), not `game:<id>`; clocks, standing orders and
-  vacation are hidden.
+  `spectate:<id>` (the users watching right now), not `game:<id>`; standing orders and
+  take-over are hidden.
 - **Turn notifications** (milestone 3b): `TurnCheckWorker` (WorkManager) polls `GET /me/turns`
   (`TurnDto`: the open questions for the user's seats) every 15 minutes on a network, while logged
   in (enqueued and cancelled by the Online screen). It notifies once per new waiting question
@@ -456,9 +457,8 @@ the game; a human seat on a phone is played through JSON messages (`protocol/`):
   `OnlineScreen.open(id)`; with a live local game running it first asks "Leave this game to decide?"
   (nothing is quit before the answer). Notifications of the same game on different channels do not
   replace each other (`Notifications.show` tags them `<channel>:<tag>`).
-  The server's defender window depends on the time control: blitz 30 s, rapid 60 s / 2 min,
-  correspondence 12 h, no clock 5 min / 30 min (online / offline; online = at least one WebSocket),
-  always off the player's clock. The battle push goes out in every game type, blitz included; it names
+  The server's defender window depends on the pace: hours and daily 12 h, live and no pace 5 min / 30 min
+  (online / offline; online = at least one WebSocket). The battle push goes out in every game type; it names
   the territory where the question has one (casualties: the battle's, `Ask.Casualties.territory`, null
   for AA fire during a move; kamikaze: when all targets lie in one territory).
   **Leaving the app:** `MainActivity.onStop` calls `Social.background()`; 5 s later (before Android's
@@ -479,10 +479,10 @@ the game; a human seat on a phone is played through JSON messages (`protocol/`):
   being put together) are lost. `DefenderNotice` and
   `DefenderNoticeClosed` arrive on the social socket and fill `Social.notices` (deduplicated by game
   and question; the server re-sends open notices on connect). `DefenderBanner` sits above `NavHost`
-  (least time left first, "1 of n", hidden in that same game; sound and vibration only in front);
+  ("1 of n", hidden in that same game; sound and vibration only in front);
   "Decide now" sets `NavArgs.pendingGame`. The Account screen has the switch "Battle decisions by
-  e-mail" (disabled without a confirmed address; the server mails after 1 h for correspondence games,
-  10 min with no clock). Local test: with `DEV_MODE=true` the server has `POST /admin/defender-notice`
+  e-mail" (disabled without a confirmed address; the server mails after 1 h for hours and daily games,
+  10 min otherwise). Local test: with `DEV_MODE=true` the server has `POST /admin/defender-notice`
   `{"gameId": ...}`, which opens a notice for the game's open question.
 - **Standing orders** (milestone 3b, protocol v3): out-of-turn questions (the seat is not the current
   step's player) follow the player's defender mode (`live`, `hybrid` with the window of the game's
@@ -561,8 +561,8 @@ the game; a human seat on a phone is played through JSON messages (`protocol/`):
     seats, so the game shows in the lobby; visibility Friends), then everything is edited live. A map card (preview, nations, "Change
     map" while nobody else holds a seat: a new game with the same options replaces the old one,
     as there is no server call to change the map; so the game id changes, an invite code shared
-    for a link game no longer works and the old game's chat is not carried over), chips for visibility, clock and "More" (AI takes
-    over, resign after N, spectators), the nation rows of `SetupScreen` (`NationRow`,
+    for a link game no longer works and the old game's chat is not carried over), chips for visibility, pace and "More" (abandoned after 30 days,
+    spectators), the nation rows of `SetupScreen` (`NationRow`,
     `PickerButton`), Ready / Leave / Delete and a chat bar for `game:<id>` (last message, a count
     of messages that came since the screen opened, unfolds in place). The creator's dropdown: own
     name, Free, "Invite friend…" (accepted friends), the AIs, Does nothing (`PUT
@@ -589,13 +589,12 @@ the game; a human seat on a phone is played through JSON messages (`protocol/`):
     `app/.../online/` starts it when logged in and stops it on log out and when the Online screen
     is left with Back). The server sends every message to all of a user's sockets, so each socket
     ignores the other's messages; the social one hands `ChatMessage`, `ChatError`, `Presence`,
-    `LobbyUpdate`, `FriendsChanged`, `Clock`, `DefenderNotice` and `DefenderNoticeClosed` to `Social`,
+    `LobbyUpdate`, `FriendsChanged`, `DefenderNotice` and `DefenderNoticeClosed` to `Social`,
     whose `StateFlow`s the screens collect (and calls `onConnected` before each Hello). Every `LobbyUpdate`
     changes the Online screen's lists in place (`Social.gameUpdates`, `LobbyLists`: what the next GET /games and
     GET /lobby would show, so no request per change); `FriendsChanged`, a (re)connect of the social socket and a
     return from the background reload them (300 ms debounce), since updates sent while it was down are lost. The
-    setup screen applies its own game's updates; a deleted one is loaded once more. An open game takes its own as its seat info (also fetched 3 s after a clock
-    change or a new step, which catch AI takeovers and hand-backs); chat is merged by id and sorted (ids may arrive out of order), at most 200 per
+    setup screen applies its own game's updates; a deleted one is loaded once more. An open game takes its own as its seat info (also fetched 3 s after a new step, which catches take-overs and `waitingSince`); chat is merged by id and sorted (ids may arrive out of order), at most 200 per
     channel. Ruling: a second socket instead of splitting `GameConnection` keeps its 2c behaviour
     untouched; cost: two connections per device during a game.
   - `OnlineSession` (`app/.../online/`) is the online `GameSession`. It owns the `GameConnection`;
@@ -619,25 +618,17 @@ the game; a human seat on a phone is played through JSON messages (`protocol/`):
     check is `docs/online-test-checklist.md`.
 - **Milestone 3d** (profiles, history, AI limits; spec
   `docs/superpowers/specs/2026-10-13-profiles-history-ai-limits-design.md`, protocol v3 extended):
-  - **Chess clocks in the lists:** `GameInfoDto.turn` (nation, username, ai), `turnRemainingMs`,
-    `turnDeadline` and `turnSince` for running games. `TurnPill` in `OnlineScreen.kt` shows "Your turn ·
-    4:12", "bob · 2:03" or "AI" with a timer icon, or, without a clock, how long the turn has lasted with an
-    hourglass icon ("bob · 2 h"). In the game the header shows the same next to the round (`TurnTimer`):
-    the running clock counting down, else how long the turn has lasted (online from the server's
-    `turnSince`, offline from when the screen saw the turn start). The game's latest `Clock` (`Social.clocks`) wins over the card: it says whose clock
-    runs (also a defender in a battle) and until when, so a Clock never reloads a list.
+  - **Turn in the lists:** `GameInfoDto.turn` (nation, username, ai) for running games. The status line
+    of a card (`gameStatus` in `OnlineScreen.kt`) reads "Your turn · Live", "bob to move" or "AI to move",
+    with the pace when set; no running time, and the game header has none either (the former
+    `turnRemainingMs`, `turnDeadline` and `Clock` timers were removed with the clocks, see above).
   - **Turn push:** when the turn passes to another nation the server sends `LobbyUpdate` (the full
     `GameInfoDto`) to the seat holders, and the spectators' view to those who may watch (also for the
-    start: only seat holders get a running game live). A human's turn with a clock is sent once their
-    first question started the clock, so the card has the deadline. `Social` hands
+    start: only seat holders get a running game live). `Social` hands
     a running game's `LobbyUpdate` to `gameUpdates`; the Online screen replaces that card in both lists
     (also in the result of a reload that was in flight), and the setup screen takes it as the start. No
     REST list reload per turn. A game in neither list waits for the next reload. When a game ends (finished or aborted) the same `LobbyUpdate` goes out
     once more; it is no longer running, so `Social` bumps `lobbyVersion` and the lists reload.
-  - **Clock skew:** deadlines are server time. `Social.clockSkewMs` (server minus phone clock) is learned
-    from every received game with a running clock (`turnDeadline - turnRemainingMs - receive time`, the
-    smallest wins; samples over 1 h off are vacations and ignored); the card countdown, `turnSince` and the in-game clock bar add it to the phone's time.
-    The server sends no `Date` header, so 0 until a game with a running clock was received.
   - **Final round:** the server stores the round of every turn start (V13), so finished and aborted
     cards show "Round N" again; a game that never reached its first turn shows none.
   - **Two-human rule:** Ready is refused (409 "At least 2 human players needed – play against the AI
@@ -647,14 +638,13 @@ the game; a human seat on a phone is played through JSON messages (`protocol/`):
   - **Teams, giving up and games against the AI:** at the start the server stores each seat's team (its
     alliance, `SeatDto.team`) and marks the game `vsAi` when all humans share one team. A player leaves by
     "Give up" in the game menu (`POST /games/{id}/resign`, `ResignDialog` in `OnlinePanels.kt` says what
-    happens to the team first), by missing too many turns in a row, or by deleting the account; the AI then
-    plays their nations for good (a clock that runs out once is only a stand-in until "I'm back"). No game
+    happens to the team first), by being abandoned (30 days with an open question, if the option is on), by a teammate's take-over,
+    or by deleting the account; the AI then plays their nations for good. No game
     goes on with AI players only: once one team has players left it wins, once none is left the game
     ends without a winner. Games against the AI count in `ProfileDto.aiStats` ("Versus AI" on the
     profile) and not in the win rate ("Versus players"), so wins against the AI cannot be farmed.
   - **Rated games and Elo:** `CreateGameRequest` and `UpdateGameRequest` carry `rated`. The setup screen
-    has a "Rated"/"Unrated" chip next to the clock; it is disabled with "Needs a time
-    control" without a clock, and removing the clock of a rated game unrates it. Ready is refused (409)
+    has a "Rated"/"Unrated" chip next to the pace; it needs no pace. Ready is refused (409)
     without human players on two sides or with a player on two sides. Rules in brief: start 1200, K 40
     for the first 20 rated games then 20, team average, pairwise matches divided by the number of
     opponent teams, resigned counts 0, no winner (draw) ½, floor 100; a game is not rated when aborted
@@ -706,14 +696,13 @@ the game; a human seat on a phone is played through JSON messages (`protocol/`):
   - **Unload and reload:** at most `MAX_LOADED_GAMES` (40) engines; games idle `IDLE_UNLOAD_MIN` (30 min)
     are unloaded, keeping their save and the open question, and reload on hello (all whose question is
     unknown, at most 3 parked ones per hello),
-    an answer, a clock expiry (over the limit if it must) or a placeable query. Creating or starting a
+    an answer, a take-over or abandonment (over the limit if it must) or a placeable query. Creating or starting a
     game with nothing to unload answers 503 "Server busy".
   - **Crash resume:** an unexpected game-thread crash resumes from the last save, up to 3 times in 10
     min, then aborts the game with the error.
   - **`GET /admin/status`** (open with `DEV_MODE`, else only with `X-Admin-Token`): loaded games, AI
     permits, queue, running and slowest AI turns, timeouts, heap and the Hard AI lock holder.
-  - **Also:** `FriendsChanged` reloads the friends list on both devices; B1 (clock bar, takeover banner
-    and reconnect chip drawn above the battle window), B3 (unread badge on the in-game chat), B2 (the
+  - **Also:** `FriendsChanged` reloads the friends list on both devices; B1 (the reconnect chip drawn above the battle window), B3 (unread badge on the in-game chat), B2 (the
     host answers `ConfirmCasualties` itself), online wording of the quit dialog.
 - Known gap: messages the engine addresses to some players (`reportMessageToPlayers`) reach every
   device, because `GameEventListener.message` has no recipients. The server (2b) decides recipients
@@ -777,8 +766,6 @@ political relationships. It also lets the player move own units freely, without 
     offers no download;
   - a turn push for a watchable public game goes to every connection; the app updates a card in
     place, but a game not in its lists waits for the next reload;
-  - the clock skew is learned only from a game with a running clock; before that, the in-game clock
-    bar counts down against the phone's clock; a phone clock more than 1 h wrong is not corrected;
   - a hello loads at most 3 unloaded games with a parked question; the user's other games answer from
     their parked question and load when it is answered;
   - a stuck Hard AI thread that ignores the stop keeps the JVM-wide Hard AI lock until a restart, so
@@ -796,8 +783,8 @@ political relationships. It also lets the player move own units freely, without 
     sockets 5 s after it leaves the screen), and may repeat after a reload or restart in the same turn;
   - the in-app defender banner names no territory (push and mail do, see above); a kamikaze push with
     targets in several territories names none;
-  - a server restart restarts open defender windows (the attacker is never stuck; a correspondence
-    window may restart its 12 h);
+  - a server restart restarts open defender windows (the attacker is never stuck; a 12 h
+    window may restart);
   - a restart drops the pending decision-mail timers, and a refused re-ask skips the mail;
   - the google-services plugin 4.4.4 is not yet exercised with a real `google-services.json` on AGP 9;
   - spectators lag a little more after an AI takeover or a server restart (the held events are
@@ -815,6 +802,14 @@ political relationships. It also lets the player move own units freely, without 
 - A relief layer whose tiles are byte-identical copies of the base tiles (argomidweight) is not
   drawn (`ImageCache.reliefCopiesBase`, a few diagonal tiles compared): drawn above the owner
   colours as desktop does, the opaque copy would paint every territory white.
+- A map with `map.mapBlends=true` gets its relief drawn with `map.mapBlendAlpha` and the
+  `map.mapBlendMode` that Android's `BlendMode` knows (OVERLAY, MULTIPLY, SCREEN, ...; others draw
+  with plain alpha) above the owner colours (`MapView`, `reliefPaint`). Desktop blends only when
+  "Show Map Blends" is on, and mixes relief and base tile, so Broken Earth's opaque relief hides
+  the owner colours there.
+- A victory asks "Continue game?" as on desktop (`GameEventListener.continueAfterVictory`, from
+  `MobileLaunchAction.promptGameStop`); stopping leaves the game thread parked as the engine does
+  and only shows the Menu button (`gameEnded`).
 - Unit texts from a map's `tooltips.properties` (`Dialogs.kt`, `mapUnitText`) are shown as plain
   text without HTML or images. Unlike desktop, a replacing `tooltip.unit.<type>` text does not
   hide the abilities read from the rules: both are shown, each under a heading naming its source.

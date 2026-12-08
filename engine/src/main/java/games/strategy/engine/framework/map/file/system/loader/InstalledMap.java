@@ -1,8 +1,10 @@
 package games.strategy.engine.framework.map.file.system.loader;
 
 import games.strategy.triplea.ui.mapdata.MapData;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 import java.util.stream.Collectors;
 import javax.annotation.Nonnull;
@@ -39,10 +41,17 @@ public class InstalledMap {
       // relative to the 'map.yml' file location, search current and child directories for
       // a polygons file, the location of the polygons file is the map content root.
       final Path mapYamlParentFolder = mapDescriptionYaml.getYamlFileLocation().getParent();
-      contentRoot =
-          FileUtils.findClosestToRoot(mapYamlParentFolder, 3, MapData.POLYGON_FILE)
+      final List<Path> roots =
+          FileUtils.find(mapYamlParentFolder, 3, MapData.POLYGON_FILE).stream()
               .map(Path::getParent)
-              .orElse(null);
+              .collect(Collectors.toList());
+      // mobile: some map repos (cybertank) ship a stray copy of polygons.txt above the real map
+      // folder; prefer the closest folder that has the map tiles, else the closest as desktop does
+      contentRoot =
+          roots.stream()
+              .filter(root -> Files.isDirectory(root.resolve("baseTiles")))
+              .findFirst()
+              .orElse(roots.isEmpty() ? null : roots.get(0));
     }
     return Optional.ofNullable(contentRoot);
   }

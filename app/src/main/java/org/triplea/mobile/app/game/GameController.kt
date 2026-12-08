@@ -980,9 +980,13 @@ object GameController : HumanPlayerUiAdapter(), GameEventListener {
         if (!result.aborted && session is OnlineSession) {
             session?.resourceLoader?.let { SoundPlayer.play(SoundPath.CLIP_GAME_WON, null, it) }
         }
-        // the result dialog (GameScreen) shows it; no extra message dialog
+        // the result dialog (GameScreen) shows it; the Continue question below already showed a local game's
+        // victory text and the engine played its sound
         _gameOver.value = result
     }
+
+    override fun continueAfterVictory(status: String, title: String): Boolean =
+        ask(ConfirmRequest("Continue game? ($title)", stripHtml(status) + "\n\nDo you want to continue?"))
 
     override fun gameStepChanged(stepName: String, displayName: String, player: GamePlayer?, round: Int) {
         val previous = _status.value

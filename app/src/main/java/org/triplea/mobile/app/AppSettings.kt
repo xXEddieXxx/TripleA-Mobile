@@ -82,6 +82,8 @@ data class Settings(
     // app
     /** Look for a newer app version on GitHub once a day. */
     val checkForUpdates: Boolean = true,
+    /** Tell the server once a day that the app was used (version only, no identifier). */
+    val usageStats: Boolean = true,
 )
 
 /** Holds the current [Settings], persists them and pushes the engine relevant ones into [ClientSetting]. */
@@ -137,6 +139,7 @@ object AppSettings {
             diceEmail = prefs.getString("diceEmail", defaults.diceEmail) ?: defaults.diceEmail,
             diceContacts = prefs.getString("diceContacts", "").orEmpty().split('\n').filter { it.isNotBlank() },
             checkForUpdates = prefs.getBoolean("checkForUpdates", defaults.checkForUpdates),
+            usageStats = prefs.getBoolean("usageStats", defaults.usageStats),
         )
         // builds before the map followed AI moves stored 0 for everyone: switch those to the new
         // default once; a 0 set on purpose afterwards is kept
@@ -197,6 +200,7 @@ object AppSettings {
             putString("diceEmail", next.diceEmail)
             putString("diceContacts", next.diceContacts.joinToString("\n"))
             putBoolean("checkForUpdates", next.checkForUpdates)
+            putBoolean("usageStats", next.usageStats)
         }
         applyToEngine(next)
     }

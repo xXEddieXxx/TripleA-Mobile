@@ -100,6 +100,11 @@ public class MobileLaunchAction implements LaunchAction {
   @Override
   public boolean promptGameStop(
       final String status, final String title, @Nullable final Path mapLocation) {
+    // asked like desktop's HeadedLaunchAction; once stopped the game thread parks for good, so
+    // the app must hear it here or it looks frozen (issue #27)
+    if (listener.continueAfterVictory(status, title)) {
+      return false;
+    }
     // as the server's ServerLaunchAction: the engine ended the game, tell the app who won
     // a map whose end-round delegate is not named "endRound" has none
     final EndRoundDelegate endRound = game == null ? null : game.getData().getEndRoundDelegate();

@@ -1,6 +1,7 @@
 package org.triplea.mobile.app
 
 import android.os.Build
+import org.triplea.mobile.app.stats.UsagePing
 import android.util.Log
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -125,6 +126,7 @@ class MainActivity : ComponentActivity() {
         Social.foreground()
         // the app came to the front: look for forum turns at once instead of at the next periodic check
         ForumTurnJob.checkNow(this)
+        UsagePing.maybeSend(this)
     }
 
     override fun onStop() {

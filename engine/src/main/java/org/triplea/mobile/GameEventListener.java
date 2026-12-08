@@ -45,6 +45,15 @@ public interface GameEventListener {
     gameEnded(message);
   }
 
+  /**
+   * A victory condition was met (desktop's "Continue Game?" question). True plays on; false ends
+   * the game, which is then reported through {@link #gameEnded}. The default stops, as desktop's
+   * headless server does.
+   */
+  default boolean continueAfterVictory(final String status, final String title) {
+    return false;
+  }
+
   default void gameStepChanged(
       final String stepName, final String displayName, final GamePlayer player, final int round) {}
 

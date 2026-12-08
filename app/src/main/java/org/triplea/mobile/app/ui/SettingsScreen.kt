@@ -320,6 +320,11 @@ private fun SettingsContent(modifier: Modifier = Modifier) {
             // switched on: look now (at most once a day, as on the start screen)
             if (v) AppUpdater.check()
         }
+        SwitchRow(
+            "Send anonymous usage statistics",
+            "Once a day the app tells our server it was used, with its version. No personal data.",
+            settings.usageStats,
+        ) { v -> AppSettings.update { it.copy(usageStats = v) } }
     }
 }
 
