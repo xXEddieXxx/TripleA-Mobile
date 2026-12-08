@@ -273,6 +273,11 @@ own debug builds install over the GitHub dev builds too.
   merges and `ci`/`docs`/`chore`/... housekeeping; `feat:` shows as New, `fix:` as Fixed. Commit
   titles are therefore what players read. A failed check retries after an hour.
   Android installs it only when it is signed with the installed app's key.
+- Usage statistics (`stats/UsagePing`): at most once per local day, on app start, while the Settings
+  switch *Send anonymous usage statistics* is on (default on), the app POSTs
+  `{"platform":"android","appVersion":"<versionName>"}` to `https://play.triplea-mobile.de/stats/ping`
+  (10 s timeouts, off the main thread). No identifier, account or device data is sent; the day is
+  stored only after a 2xx answer, failures are silent and retried at the next start.
 - Post pictures load over https only; the session cookie goes with forum-hosted pictures only.
   The Markdown preview escapes the player's text before it adds its own tags.
 - Play by Forum: each forum's session cookie is stored encrypted (Android Keystore AES-GCM),
