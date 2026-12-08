@@ -50,7 +50,7 @@ fun MultiplayerScreen(onOnline: () -> Unit, onPlayByForum: () -> Unit, onBack: (
                 ModeCard(
                     Icons.Filled.Public,
                     "Online",
-                    "Live games on the TripleA Mobile server: lobby, friends, chat and turn clocks.",
+                    "Live games on the TripleA Mobile server: lobby, friends and chat.",
                     onOnline,
                 )
             }

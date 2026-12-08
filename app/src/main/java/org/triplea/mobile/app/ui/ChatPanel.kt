@@ -78,13 +78,13 @@ fun ChatPanel(
     val listState = rememberLazyListState()
     // muted: the input is off until the time passes; no server call needed to lift it
     val mutedUntil by Social.mutedUntil.collectAsState()
-    var now by remember { mutableStateOf(Social.serverNow()) }
+    var now by remember { mutableStateOf(System.currentTimeMillis()) }
     // a token refresh may have changed the mute: take it again
     val tokenChanges by AppSettings.tokens.changes.collectAsState()
     LaunchedEffect(tokenChanges) { Social.syncMute() }
     LaunchedEffect(mutedUntil) {
-        mutedUntil?.let { delay((it - Social.serverNow()).coerceAtLeast(0)) }
-        now = Social.serverNow()
+        mutedUntil?.let { delay((it - System.currentTimeMillis()).coerceAtLeast(0)) }
+        now = System.currentTimeMillis()
     }
     val mutedText = mutedUntil?.takeIf { it > now }?.let { "You are muted until ${formatLocal(it)}" }
 

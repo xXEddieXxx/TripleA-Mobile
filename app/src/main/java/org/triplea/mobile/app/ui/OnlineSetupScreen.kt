@@ -67,7 +67,6 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -144,14 +143,28 @@ private fun visibilityIcon(value: String) = when (value) {
     else -> Icons.Filled.Public
 }
 
-/** A time control: its choices of base time (in [unitMs]) and of increment seconds; the server's limits. */
-private class TimeControlChoice(val type: String, val label: String, val icon: ImageVector, val bases: List<Int>, val unit: String, val unitMs: Long, val increments: List<Int>)
+/** The pace choices of a game, as the server's time control types; null is "No preference". */
+private val paces = listOf("live", "hours", "daily")
 
-private val timeControls = listOf(
-    TimeControlChoice("blitz", "Blitz", Icons.Filled.Bolt, listOf(3, 5, 10), "Minutes per turn", 60_000, listOf(0, 2, 5, 10, 30)),
-    TimeControlChoice("rapid", "Rapid", Icons.Filled.Timer, listOf(15, 30, 60), "Minutes per turn", 60_000, listOf(0, 10, 30, 60)),
-    TimeControlChoice("correspondence", "Daily", Icons.Filled.CalendarMonth, listOf(1, 2, 3, 5, 7, 14), "Days per turn", 86_400_000, emptyList()),
-)
+/** The pace of [control] for chips and cards; old games may still carry the former clock types. */
+internal fun paceLabel(control: TimeControlDto?): String =
+    when (control?.type) {
+        null -> "No preference"
+        "live" -> "Live"
+        "hours" -> "A few hours"
+        "daily" -> "One turn a day"
+        "blitz" -> "Blitz"
+        "rapid" -> "Rapid"
+        "correspondence" -> "Daily"
+        else -> control.type
+    }
+
+private fun paceIcon(control: TimeControlDto?) = when (control?.type) {
+    null -> Icons.Filled.TimerOff
+    "live", "blitz" -> Icons.Filled.Bolt
+    "hours", "rapid" -> Icons.Filled.Timer
+    else -> Icons.Filled.CalendarMonth
+}
 
 /** The computer seats of the dropdown: server kind and label. */
 private val computerSeats = listOf("EASY_AI" to "Easy AI", "FAST_AI" to "Fast AI", "HARD_AI" to "Hard AI", "DOES_NOTHING" to "Does nothing")
@@ -163,16 +176,6 @@ internal fun seatLabel(seat: SeatDto): String =
         "HUMAN" -> seat.username.orEmpty() + if (seat.ready) " ✓" else ""
         else -> computerSeats.firstOrNull { it.first == seat.kind }?.second ?: seat.kind
     }
-
-private fun clockLabel(control: TimeControlDto?): String =
-    when {
-        control == null -> "No clock"
-        control.type == "correspondence" -> "${control.baseMs / 86_400_000} d/turn"
-        else -> control.type.replaceFirstChar { it.uppercase() } + " ${control.baseMs / 60_000} min/turn" +
-            (if (control.incrementMs > 0) " +${control.incrementMs / 1000}s" else "")
-    }
-
-private fun clockIcon(control: TimeControlDto?) = control?.let { c -> timeControls.firstOrNull { it.type == c.type }?.icon } ?: Icons.Filled.TimerOff
 
 /** Game [id] as the caller may see it: one of their games, else a lobby game they may join; null once it is gone. */
 private fun fetch(server: ServerApi, id: String): GameInfoDto? =
@@ -216,7 +219,6 @@ fun OnlineSetupScreen(
     var choosing by rememberSaveable { mutableStateOf(gameId == null) }
     var installed by remember { mutableStateOf<List<MobileEngine.InstalledGame>?>(null) }
     var inviteFor by remember { mutableStateOf<String?>(null) }
-    var showClock by remember { mutableStateOf(false) }
     var showMore by remember { mutableStateOf(false) }
     // the "Ready again" pill: my Ready was reset by someone else's change
     var wasReady by remember { mutableStateOf(false) }
@@ -267,10 +269,9 @@ fun OnlineSetupScreen(
                 nations.mapIndexed { i, nation -> if (i == 0) SeatDto(nation, "HUMAN", me) else SeatDto(nation, "OPEN") },
                 visibility = old?.visibility ?: "friends",
                 timeControl = old?.timeControl,
-                aiTakesOver = old?.aiTakesOver ?: true,
-                resignAfterMissedTurns = old?.resignAfterMissedTurns ?: 3,
                 allowSpectators = old?.allowSpectators ?: true,
                 rated = old?.rated ?: false,
+                abandonAfterDays = old?.abandonAfterDays ?: 30,
             ),
         )
         // nobody else joined the old game (the button is only offered then), so it goes; if that fails the
@@ -421,15 +422,28 @@ fun OnlineSetupScreen(
                         }
                     }
                 }
-                OptionChip(clockLabel(current.timeControl), clockIcon(current.timeControl), editable) { showClock = true }
-                // rated needs a clock (else a losing player could stall the game); joiners see it read-only
-                OptionChip(if (current.rated) "Rated" else "Unrated", Icons.Filled.Leaderboard, editable && (current.rated || current.timeControl != null)) {
+                var paceMenu by remember { mutableStateOf(false) }
+                Box {
+                    OptionChip(paceLabel(current.timeControl), paceIcon(current.timeControl), editable) { paceMenu = true }
+                    DropdownMenu(expanded = paceMenu, onDismissRequest = { paceMenu = false }) {
+                        (listOf<String?>(null) + paces).forEach { type ->
+                            val choice = type?.let { TimeControlDto(it) }
+                            DropdownMenuItem(
+                                text = { Text(paceLabel(choice)) },
+                                leadingIcon = { Icon(paceIcon(choice), contentDescription = null) },
+                                onClick = {
+                                    paceMenu = false
+                                    if (type != current.timeControl?.type) patch(current, if (choice == null) UpdateGameRequest(noTimeControl = true) else UpdateGameRequest(timeControl = choice))
+                                },
+                            )
+                        }
+                    }
+                }
+                // joiners see it read-only
+                OptionChip(if (current.rated) "Rated" else "Unrated", Icons.Filled.Leaderboard, editable) {
                     patch(current, UpdateGameRequest(rated = !current.rated))
                 }
                 if (creator) OptionChip("More", Icons.Filled.Tune, editable) { showMore = true }
-            }
-            if (creator && lobby && current.timeControl == null) {
-                Text("Needs a time control", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             current.inviteCode?.let { code -> InviteCodeRow("${current.id}:$code") }
             val taken = current.seats.count { it.kind != "OPEN" }
@@ -511,12 +525,6 @@ fun OnlineSetupScreen(
 
     val shown = current ?: return
     inviteFor?.let { nation -> InviteDialog(nation, onDismiss = { inviteFor = null }) { friend -> inviteFor = null; setSeat(shown, nation, "HUMAN", friend) } }
-    if (showClock) {
-        ClockDialog(shown.timeControl, onDismiss = { showClock = false }) { control ->
-            showClock = false
-            patch(shown, if (control == null) UpdateGameRequest(noTimeControl = true, rated = false.takeIf { shown.rated }) else UpdateGameRequest(timeControl = control))
-        }
-    }
     if (showMore) MoreDialog(shown, onDismiss = { showMore = false }) { showMore = false; patch(shown, it) }
 }
 
@@ -718,57 +726,11 @@ private fun InviteDialog(nation: String, onDismiss: () -> kotlin.Unit, onInvite:
     }
 }
 
-/** No clock, or blitz, rapid or daily (correspondence) with their times. */
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun ClockDialog(current: TimeControlDto?, onDismiss: () -> kotlin.Unit, onApply: (TimeControlDto?) -> kotlin.Unit) {
-    var control by remember { mutableStateOf(timeControls.firstOrNull { it.type == current?.type }) }
-    var base by remember { mutableIntStateOf(control?.let { (current!!.baseMs / it.unitMs).toInt() } ?: 0) }
-    var increment by remember { mutableIntStateOf(((current?.incrementMs ?: 0L) / 1000).toInt()) }
-    AppDialog(
-        title = "Clock",
-        onDismiss = onDismiss,
-        buttons = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
-            Button(onClick = { onApply(control?.let { TimeControlDto(it.type, base * it.unitMs, increment * 1000L) }) }) { Text("Apply") }
-        },
-    ) {
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                FilterChip(selected = control == null, onClick = { control = null }, label = { Text("None") }, leadingIcon = { ChipIcon(Icons.Filled.TimerOff) })
-                timeControls.forEach { choice ->
-                    FilterChip(selected = control == choice, onClick = {
-                        control = choice
-                        base = choice.bases[1]
-                        increment = 0
-                    }, label = { Text(choice.label) }, leadingIcon = { ChipIcon(choice.icon) })
-                }
-            }
-            control?.let { choice ->
-                Heading(choice.unit)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    choice.bases.forEach { FilterChip(selected = base == it, onClick = { base = it }, label = { Text("$it") }) }
-                }
-                if (choice.increments.isNotEmpty()) {
-                    Heading("Seconds per move")
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        choice.increments.forEach { FilterChip(selected = increment == it, onClick = { increment = it }, label = { Text("+$it") }) }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ChipIcon(icon: ImageVector) = Icon(icon, contentDescription = null, modifier = Modifier.size(AssistChipDefaults.IconSize))
-
-/** AI takeover, resigning and spectators. */
+/** Spectators and when a game nobody plays is abandoned. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun MoreDialog(game: GameInfoDto, onDismiss: () -> kotlin.Unit, onApply: (UpdateGameRequest) -> kotlin.Unit) {
-    var aiTakesOver by remember { mutableStateOf(game.aiTakesOver) }
-    var resignAfter by remember { mutableIntStateOf(game.resignAfterMissedTurns) }
+    var abandon by remember { mutableStateOf(game.abandonAfterDays > 0) }
     var allowSpectators by remember { mutableStateOf(game.allowSpectators) }
     // link games are seen by their players only, so nobody could watch them
     val spectatorsPossible = game.visibility != "link"
@@ -777,7 +739,7 @@ private fun MoreDialog(game: GameInfoDto, onDismiss: () -> kotlin.Unit, onApply:
         onDismiss = onDismiss,
         buttons = {
             TextButton(onClick = onDismiss) { Text("Cancel") }
-            Button(onClick = { onApply(UpdateGameRequest(aiTakesOver = aiTakesOver, resignAfterMissedTurns = resignAfter, allowSpectators = allowSpectators)) }) { Text("Apply") }
+            Button(onClick = { onApply(UpdateGameRequest(abandonAfterDays = if (abandon) 30 else 0, allowSpectators = allowSpectators)) }) { Text("Apply") }
         },
     ) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
@@ -785,18 +747,12 @@ private fun MoreDialog(game: GameInfoDto, onDismiss: () -> kotlin.Unit, onApply:
                 Text("What these do", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
                 InfoButton(
                     "Options",
-                    "AI on timeout: the AI plays a turn when a player's clock runs out. " +
-                        "Resign: a player who misses that many turns in a row leaves the game. " +
+                    "Abandoned after 30 days: a player who leaves a question unanswered for 30 days is resigned (counts as a loss); " +
+                        "the Fast AI plays on unless only one side of players is left, which then wins. " +
                         "Spectators see the game a few saves late (not in invite-code games).",
                 )
             }
-            SwitchRow("AI on timeout", Icons.Filled.SmartToy, aiTakesOver) { aiTakesOver = it }
-            Heading("Resign after missed turns")
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf(0, 1, 2, 3, 5).forEach {
-                    FilterChip(selected = resignAfter == it, onClick = { resignAfter = it }, label = { Text(if (it == 0) "Never" else "$it") })
-                }
-            }
+            SwitchRow("Abandoned after 30 days", Icons.Filled.Timer, abandon) { abandon = it }
             if (spectatorsPossible) SwitchRow("Spectators", Icons.Filled.Visibility, allowSpectators) { allowSpectators = it }
         }
     }

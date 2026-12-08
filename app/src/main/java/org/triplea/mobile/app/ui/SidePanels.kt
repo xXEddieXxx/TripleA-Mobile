@@ -832,8 +832,6 @@ internal fun PlayerHeader(
     /** Flag and nation, then round and resources sharing one line; the step lives elsewhere on the phone layout. */
     compact: Boolean = false,
     onFlagTap: (() -> kotlin.Unit)? = null,
-    /** Beside the round in the compact header: the turn's clock ([TurnTimer]). */
-    timer: (@Composable () -> kotlin.Unit)? = null,
 ) {
     val flag = remember(status.playerName, images) {
         if (status.playerName.isBlank()) null
@@ -873,11 +871,8 @@ internal fun PlayerHeader(
                             color = androidx.compose.material3.LocalContentColor.current.copy(alpha = 0.75f),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            // shrinks first, so the online turn clock stays visible
-                            modifier = Modifier.weight(1f, fill = false),
                         )
                     }
-                    timer?.invoke()
                 }
             } else Row(verticalAlignment = Alignment.CenterVertically) {
                 if (status.stepName.isNotBlank()) {

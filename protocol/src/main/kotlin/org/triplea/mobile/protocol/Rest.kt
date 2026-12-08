@@ -1,5 +1,7 @@
 package org.triplea.mobile.protocol
 
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 
 // REST bodies between the app and the game server (accounts, maps, games, saves).
@@ -55,22 +57,24 @@ data class SeatDto(
 )
 
 /**
- * [type]: blitz (base 3 to 10 minutes, increment 0 to 30 s per answered question), rapid (15 to 60
- * minutes, 0 to 60 s) or correspondence ([baseMs] of 1 to 14 days per turn, reset at the start of each
- * of the player's turns; no increment, with vacation mode).
+ * The pace the creator intends, shown in the lobby. It has no technical effect: no clock runs and nothing
+ * expires. [type]: live, hours or daily (null [TimeControlDto] in a request: no preference). The server still
+ * accepts and stores the old types blitz, rapid and correspondence from older apps; they act the same.
+ * [baseMs] and [incrementMs] are informational (0 for the new types). [baseMs] is always encoded: older apps
+ * required it and fail to read a game list without it.
  */
 @Serializable
-data class TimeControlDto(val type: String, val baseMs: Long, val incrementMs: Long = 0)
+data class TimeControlDto(val type: String, @OptIn(ExperimentalSerializationApi::class) @EncodeDefault val baseMs: Long = 0, val incrementMs: Long = 0)
 
 /**
  * HUMAN seats with a username are invitations (filled, not ready), OPEN seats wait for someone to join.
  * [visibility]: public (everyone's lobby), friends (the creator's friends) or link (only with the invite code).
- * [timeControl]: null for no clocks. When a clock runs out the phase ends; with [aiTakesOver] the AI
- * then plays the seat until the player returns, and after [resignAfterMissedTurns] missed turns in a
- * row (0: never) the player is resigned and the AI keeps the seat. With [allowSpectators] users who can see
- * the game may watch it while it runs, with a delay.
- * v3: [rated] games change the players' Elo ratings when they finish; they need a [timeControl] (else 400) and, at
- * Ready, human players on two teams (else 409).
+ * [timeControl]: the intended pace only, null for no preference; it has no technical effect. With
+ * [allowSpectators] users who can see the game may watch it while it runs, with a delay.
+ * [abandonAfterDays]: 30 (default) resigns a player whose oldest open question has waited that long; 0 never.
+ * [aiTakesOver] and [resignAfterMissedTurns] are deprecated: they stay for compatibility and have no effect.
+ * v3: [rated] games change the players' Elo ratings when they finish and, at Ready, need human players on
+ * two teams (else 409); they no longer need a [timeControl].
  */
 @Serializable
 data class CreateGameRequest(
@@ -83,11 +87,16 @@ data class CreateGameRequest(
     val resignAfterMissedTurns: Int = 3,
     val allowSpectators: Boolean = true,
     val rated: Boolean = false,
+    val abandonAfterDays: Int = 30,
 )
 
-/** Correspondence games: [days] of vacation (at most 14 per game in total); the player's clock does not run meanwhile. */
+/** Deprecated: no effect any more (there are no clocks); kept for compatibility. */
 @Serializable
 data class VacationRequest(val days: Int)
+
+/** POST /games/{id}/take-over: the caller takes over the seats of [username], who has waited 72 h or more. */
+@Serializable
+data class TakeOverRequest(val username: String)
 
 /**
  * A player's standing orders in one game: the answers out of turn when they are not asked (null: the
@@ -130,11 +139,12 @@ data class TurnsDto(val turns: List<TurnDto>, val unreadDirect: Int = 0)
  * username (only they may delete a lobby game; everyone else leaves it). [timeControl]: null without clocks.
  * [mapReady] (v3) is false while the server downloads the game's map; Ready is refused until then.
  * [error] (v3) says why an aborted game was aborted, e.g. "Map could not be downloaded: …"; null otherwise.
- * [aiTakesOver], [resignAfterMissedTurns] and [allowSpectators] (v3) as in [CreateGameRequest].
+ * [aiTakesOver], [resignAfterMissedTurns] and [allowSpectators] (v3) as in [CreateGameRequest]; the first two
+ * are deprecated, without effect. [abandonAfterDays] as in [CreateGameRequest]. [waitingSince]: username → epoch ms
+ * of their oldest open question in this game (only users with one); a teammate may take over after 72 h.
  * v3, running games only (null otherwise): [turn] is who is to move: the seat of the open question (e.g. a defender in a
- * battle), else the current step's player; [turnRemainingMs] their remaining clock time and
- * [turnDeadline] (epoch ms) when it runs out, while it runs (both null without a time control); [turnSince] (epoch ms)
- * when the current turn started.
+ * battle), else the current step's player; [turnRemainingMs] and [turnDeadline] are always null now (no clocks run);
+ * [turnSince] (epoch ms) when the current turn started.
  * [vsAi] (v3, running and ended games): every human started on one team, so they play together against the AI; such
  * games count in [ProfileDto.aiStats], not in the player-versus-player [ProfileDto.stats].
  * [rated] (v3) as in [CreateGameRequest]; [ratingChanges] (v3, finished rated games only): username → change of their
@@ -171,6 +181,8 @@ data class GameInfoDto(
     val rated: Boolean = false,
     val ratingChanges: Map<String, Int> = emptyMap(),
     val unlocks: Map<String, List<String>> = emptyMap(),
+    val abandonAfterDays: Int = 30,
+    val waitingSince: Map<String, Long> = emptyMap(),
 )
 
 /** v3: the player to move in a running game: [nation], its player's [username] (null if none) and whether the [ai] plays it. */
@@ -180,7 +192,8 @@ data class TurnInfoDto(val nation: String, val username: String? = null, val ai:
 /**
  * PATCH /games/{id} (v3, creator, lobby only): the options to change; null keeps one. [noTimeControl]
  * removes the clocks (then [timeControl] must be null). Every change resets everyone's Ready.
- * [rated]: true needs a time control after the change (400 otherwise).
+ * [timeControl] is the intended pace only (no technical effect); [abandonAfterDays] as in [CreateGameRequest]
+ * (30 or 0). [aiTakesOver] and [resignAfterMissedTurns] are deprecated and have no effect.
  */
 @Serializable
 data class UpdateGameRequest(
@@ -191,6 +204,7 @@ data class UpdateGameRequest(
     val resignAfterMissedTurns: Int? = null,
     val allowSpectators: Boolean? = null,
     val rated: Boolean? = null,
+    val abandonAfterDays: Int? = null,
 )
 
 /**

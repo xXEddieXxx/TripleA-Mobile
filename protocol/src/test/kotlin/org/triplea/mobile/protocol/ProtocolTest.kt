@@ -68,6 +68,14 @@ class ProtocolTest {
         assertThat(report.gameId).isNull()
     }
 
+    // older apps required baseMs: a pace sent without it broke their game lists
+    @Test
+    fun timeControlAlwaysCarriesBaseMs() {
+        assertThat(ProtocolJson.json.encodeToString(TimeControlDto.serializer(), TimeControlDto("daily"))).contains(""""baseMs":0""")
+        val old = ProtocolJson.json.decodeFromString(TimeControlDto.serializer(), """{"type":"blitz","baseMs":300000,"incrementMs":5000}""")
+        assertThat(old).isEqualTo(TimeControlDto("blitz", 300_000, 5_000))
+    }
+
     @Test
     fun oversizedMessagesAreRefused() {
         val tooLong = ProtocolJson.encode(Answer(1, Reply.Units(List(2000) { "x".repeat(36) })))

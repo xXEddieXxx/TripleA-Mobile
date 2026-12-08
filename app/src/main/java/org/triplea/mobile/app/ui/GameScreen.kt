@@ -188,7 +188,6 @@ import org.triplea.mobile.HistoryView
 import org.triplea.mobile.MobileEngine
 import org.triplea.mobile.app.AppSettings
 import org.triplea.mobile.app.online.OnlineSession
-import org.triplea.mobile.app.online.Social
 import org.triplea.mobile.app.OrientationMode
 import org.triplea.mobile.app.game.BattleRequest
 import org.triplea.mobile.app.game.resourceSummary
@@ -376,35 +375,29 @@ fun GameScreen(onQuit: () -> kotlin.Unit, onOpenForum: (GameThread) -> kotlin.Un
     var showCalc by remember { mutableStateOf(false) }
     var showChat by remember { mutableStateOf(false) }
     var showOrders by remember { mutableStateOf(false) }
-    var showVacation by remember { mutableStateOf(false) }
     var showResign by remember { mutableStateOf(false) }
     var reportGame by remember { mutableStateOf(false) }
     var reportedPlayer by remember { mutableStateOf<String?>(null) }
     val me = AppSettings.tokens.tokens?.username.orEmpty()
-    // a spectator has no seat: no game info, clocks, orders or vacation, and its own chat channel
+    // a spectator has no seat: no game info, orders or take-over, and its own chat channel
     val spectating = (session as? OnlineSession)?.spectating == true
-    val onlineInfo = (session as? OnlineSession)?.takeUnless { spectating }?.let { rememberGameInfo(it) }
-    val clocks by Social.clocks.collectAsState()
-    // the header's turn timer: the running chess clock, else how long the turn has lasted; the server knows when an
-    // online turn started, a local one (or one the info has not caught up with) counts from when this screen saw it
-    val turnSeenAt = remember(status.playerName, status.round) { System.currentTimeMillis() + Social.clockSkewMs }
-    val turnClock = (session as? OnlineSession)?.let { clocks[it.gameId] }
-    val turnStartedAt = onlineInfo?.turnSince?.takeIf { onlineInfo.turn?.nation == status.playerName } ?: turnSeenAt
-    val turnTimer: @Composable () -> kotlin.Unit = {
-        // a replay's turns are long over: no timer there
-        if (session !is ReplaySession) {
-            TurnTimer(deadline = turnClock?.deadline?.takeIf { turnClock.running != null }, startedAt = turnStartedAt.takeIf { status.round > 0 })
-        }
-    }
-    // the AI plays a seat of mine whose clock ran out, until I am back
+    var infoReload by remember { mutableIntStateOf(0) }
+    val onlineInfo = (session as? OnlineSession)?.takeUnless { spectating }?.let { rememberGameInfo(it, infoReload) }
     // the other humans of the game, whom a game report can name
     val opponents = onlineInfo?.seats?.mapNotNull { it.username?.takeIf { u -> u != me } }?.distinct().orEmpty()
-    val aiSeats = onlineInfo?.seats?.filter { it.username == me && it.kind != "HUMAN" }.orEmpty()
-    val takenOver = aiSeats.isNotEmpty()
-    // a resignation is for good: no "I'm back"
-    val resigned = takenOver && aiSeats.all { it.resigned }
-    var backSent by remember(session, takenOver) { mutableStateOf(false) }
-    /** Height of the connection chip and clock bar at the top of the map; the battle window starts below them. */
+    // a resignation is for good: the AI plays my seats now
+    val resigned = onlineInfo?.seats?.any { it.username == me && it.resigned } == true
+    // teammates whose oldest open question waits 72 h or more: the server lets me take over for them (it checks again)
+    // (as the server: all of their live human seats must be on my teams)
+    val myTeams = onlineInfo?.seats?.filter { it.username == me && it.kind == "HUMAN" && !it.resigned }?.mapNotNull { it.team }?.toSet().orEmpty()
+    val takeOverNames = onlineInfo?.let { info ->
+        val now = System.currentTimeMillis()
+        info.seats.filter { it.username != null && it.username != me && it.kind == "HUMAN" && !it.resigned }.groupBy { it.username!! }
+            .filter { (_, seats) -> seats.all { it.team != null && it.team in myTeams } }.keys
+            .filter { !resigned && now - (info.waitingSince[it] ?: now) >= TAKE_OVER_AFTER_MS }
+    }.orEmpty()
+    var takeOverName by remember { mutableStateOf<String?>(null) }
+    /** Height of the connection chip at the top of the map; the battle window starts below it. */
     var topOverlayHeight by remember { mutableStateOf(0.dp) }
     /** The calculator waits for a tap on the map that chooses its territory. */
     var calcPicking by remember { mutableStateOf(false) }
@@ -1198,8 +1191,8 @@ fun GameScreen(onQuit: () -> kotlin.Unit, onOpenForum: (GameThread) -> kotlin.Un
                 DropdownMenuItem(text = { Text("Game info") }, onClick = { showMenu = false; openGameInfo() })
                 if (session is OnlineSession && !spectating) {
                     DropdownMenuItem(text = { Text("Standing orders") }, onClick = { showMenu = false; showOrders = true })
-                    if (onlineInfo?.timeControl?.type == "correspondence") {
-                        DropdownMenuItem(text = { Text("Vacation") }, onClick = { showMenu = false; showVacation = true })
+                    takeOverNames.forEach { name ->
+                        DropdownMenuItem(text = { Text("Take over $name") }, onClick = { showMenu = false; takeOverName = name })
                     }
                     // needs the seats and teams: the dialog tells what giving up does to the team
                     if (opponents.isNotEmpty()) DropdownMenuItem(text = { Text("Report game") }, onClick = { showMenu = false; reportGame = true })
@@ -1386,7 +1379,6 @@ fun GameScreen(onQuit: () -> kotlin.Unit, onOpenForum: (GameThread) -> kotlin.Un
                         separator = " · ",
                         compact = true,
                         onFlagTap = ::jumpToCapital,
-                        timer = turnTimer,
                     )
                 }
             }
@@ -1458,8 +1450,8 @@ fun GameScreen(onQuit: () -> kotlin.Unit, onOpenForum: (GameThread) -> kotlin.Un
                     ) }
                 }
             }
-            // after the battle window, so drawn over it: the clock, the AI takeover and a lost connection stay in sight
-            // (the window also starts below them, see topOverlayHeight)
+            // after the battle window, so drawn over it: a lost connection stays in sight
+            // (the window also starts below it, see topOverlayHeight)
             val density = LocalDensity.current
             Column(
                 Modifier.align(Alignment.TopCenter).padding(top = edgeTop + if (landscape) 30.dp else 48.dp)
@@ -1470,14 +1462,8 @@ fun GameScreen(onQuit: () -> kotlin.Unit, onOpenForum: (GameThread) -> kotlin.Un
                 onlineState?.let { state ->
                     OverlayChip { Text(state, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.error) }
                 }
-                if (session is OnlineSession && !spectating) {
-                    ClockBar(clocks[session.gameId], me, takenOver, resigned, backSent) {
-                        backSent = true
-                        scope.launch { withContext(Dispatchers.IO) { runCatching { session.api.back(session.gameId) } }.onFailure { backSent = false } }
-                    }
-                }
             }
-            // the phase banner shows for a moment over everything, the clock bar included
+            // the phase banner shows for a moment over everything
             AnimatedVisibility(
                 visible = bannerVisible && banner != null,
                 enter = slideInVertically(initialOffsetY = { -it }) + fadeIn(),
@@ -1672,7 +1658,6 @@ fun GameScreen(onQuit: () -> kotlin.Unit, onOpenForum: (GameThread) -> kotlin.Un
                                 large = true,
                                 compact = true,
                                 onFlagTap = ::jumpToCapital,
-                                timer = turnTimer,
                             )
                         }
                     },
@@ -1714,7 +1699,7 @@ fun GameScreen(onQuit: () -> kotlin.Unit, onOpenForum: (GameThread) -> kotlin.Un
         }
     }
     if (showOrders && session is OnlineSession) StandingOrdersSheet(session) { showOrders = false }
-    if (showVacation && session is OnlineSession) VacationDialog(session) { showVacation = false }
+    takeOverName?.let { name -> if (session is OnlineSession) TakeOverDialog(session, name, onDismiss = { takeOverName = null }, onDone = { infoReload++ }) }
     if (reportGame && session is OnlineSession) {
         val chosen = reportedPlayer ?: opponents.singleOrNull()
         if (chosen != null) {

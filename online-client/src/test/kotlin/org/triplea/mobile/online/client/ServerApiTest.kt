@@ -258,11 +258,11 @@ class ServerApiTest {
     }
 
     @Test
-    fun `turns, standing orders, vacation and back`() {
+    fun `turns, standing orders and take over`() {
         store.tokens = TokensDto("a1", "r1", 900, "alice")
         server.enqueue(json(200, """{"turns":[{"gameId":"g1","questionId":5,"nation":"Germans"}],"unreadDirect":2}"""))
         server.enqueue(json(200, """{"scramble":"never","defenderMode":"standing"}"""))
-        repeat(4) { server.enqueue(MockResponse.Builder().code(204).build()) }
+        repeat(3) { server.enqueue(MockResponse.Builder().code(204).build()) }
 
         api.turns().let {
             assertThat(it.turns.single().questionId).isEqualTo(5)
@@ -271,8 +271,7 @@ class ServerApiTest {
         assertThat(api.orders("g1").defenderMode).isEqualTo("standing")
         api.setOrders("g1", StandingOrdersDto(casualties = "cheapest_first"))
         api.setDefenderMode("g1", "live")
-        api.vacation("g1", 3)
-        api.back("g1")
+        api.takeOver("g1", "bob")
 
         server.takeRequest().let { assertThat(it.url.encodedPath).isEqualTo("/me/turns") }
         server.takeRequest().let { assertThat(it.url.encodedPath).isEqualTo("/games/g1/orders") }
@@ -284,8 +283,20 @@ class ServerApiTest {
             assertThat(it.method to it.url.encodedPath).isEqualTo("PUT" to "/games/g1/defender-mode")
             assertThat(it.body!!.utf8()).isEqualTo("""{"mode":"live"}""")
         }
-        server.takeRequest().let { assertThat(it.body!!.utf8()).isEqualTo("""{"days":3}""") }
-        server.takeRequest().let { assertThat(it.method to it.url.encodedPath).isEqualTo("POST" to "/games/g1/back") }
+        server.takeRequest().let {
+            assertThat(it.method to it.url.encodedPath).isEqualTo("POST" to "/games/g1/take-over")
+            assertThat(it.body!!.utf8()).isEqualTo("""{"username":"bob"}""")
+        }
+    }
+
+    @Test
+    fun `take over refused too early shows the server's message`() {
+        store.tokens = TokensDto("a1", "r1", 900, "alice")
+        server.enqueue(json(403, """{"error":"Too early"}"""))
+
+        val e = runCatching { api.takeOver("g1", "bob") }.exceptionOrNull() as ServerException
+        assertThat(e.status).isEqualTo(403)
+        assertThat(e.message).contains("Too early")
     }
 
     @Test

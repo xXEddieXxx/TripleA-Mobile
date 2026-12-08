@@ -44,10 +44,10 @@ import org.triplea.mobile.protocol.SeatUpdateRequest
 import org.triplea.mobile.protocol.ReportRequest
 import org.triplea.mobile.protocol.ResetPasswordRequest
 import org.triplea.mobile.protocol.StandingOrdersDto
+import org.triplea.mobile.protocol.TakeOverRequest
 import org.triplea.mobile.protocol.TokensDto
 import org.triplea.mobile.protocol.TurnsDto
 import org.triplea.mobile.protocol.UpdateGameRequest
-import org.triplea.mobile.protocol.VacationRequest
 
 /** A non-2xx answer of the server; [message] is the server's ErrorDto text. */
 class ServerException(val status: Int, message: String) : RuntimeException(message)
@@ -175,11 +175,11 @@ class ServerApi(baseUrl: String, private val tokens: TokenStore, internal val cl
     /** [mode]: live, hybrid or standing. */
     fun setDefenderMode(id: String, mode: String) = done { put("/games/$id/defender-mode", DefenderModeRequest.serializer(), DefenderModeRequest(mode)) }
 
-    /** Correspondence games: the user's clock stops for [days] (at most 14 per game). */
-    fun vacation(id: String, days: Int) = done { post("/games/$id/vacation", VacationRequest.serializer(), VacationRequest(days)) }
-
-    /** "I'm back": the seat the AI plays since the user's clock ran out goes back to them. */
-    fun back(id: String) = done { Request.Builder().url(url("/games/$id/back")).post(ByteArray(0).toRequestBody()) }
+    /**
+     * A teammate whose open question has waited 72 hours or more: all of [username]'s seats move to the user, who then
+     * counts for them. 403 when not allowed or too early, 404 unknown game, 409 game not running.
+     */
+    fun takeOver(id: String, username: String) = done { post("/games/$id/take-over", TakeOverRequest.serializer(), TakeOverRequest(username)) }
 
     /**
      * Gives up a running game: the AI keeps all of the user's seats for good. Once no team but one has a player left,

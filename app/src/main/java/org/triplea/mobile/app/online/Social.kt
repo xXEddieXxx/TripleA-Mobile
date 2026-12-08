@@ -5,7 +5,6 @@ import android.os.Looper
 import android.widget.Toast
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.concurrent.thread
-import kotlin.math.abs
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asSharedFlow
@@ -29,7 +28,6 @@ import org.triplea.mobile.protocol.DefenderNotice
 import org.triplea.mobile.protocol.DefenderNoticeClosed
 import org.triplea.mobile.protocol.FriendDto
 import org.triplea.mobile.protocol.FriendsChanged
-import org.triplea.mobile.protocol.GameInfoDto
 import org.triplea.mobile.protocol.LobbyUpdate
 import org.triplea.mobile.protocol.Presence
 import org.triplea.mobile.protocol.ServerMessage
@@ -60,22 +58,6 @@ object Social {
     private val _gameUpdates = MutableSharedFlow<LobbyUpdate>(extraBufferCapacity = 64)
     val gameUpdates = _gameUpdates.asSharedFlow()
 
-    /** The server's clock minus the phone's, learned from a running turn clock in a received game; 0 until one is seen. */
-    @Volatile var clockSkewMs = 0L
-        private set
-
-    /** Learns [clockSkewMs] from [games] just received: a running clock's deadline minus its rest is the server's now. */
-    fun learnSkew(games: List<GameInfoDto>) {
-        val at = System.currentTimeMillis()
-        // an expired clock (rest 0) would understate it; a vacation (deadline beyond now plus rest) overstates it, so the smallest wins
-        // shortcut: a sample over 1 h off is taken for a vacation (its deadline moves by days), so a phone clock more than 1 h wrong stays uncorrected
-        games.filter { it.turnDeadline != null && (it.turnRemainingMs ?: 0) > 0 }
-            .map { it.turnDeadline!! - it.turnRemainingMs!! - at }
-            .filter { abs(it) <= MAX_SKEW_MS }
-            .minOrNull()
-            ?.let { clockSkewMs = it }
-    }
-
     /** The last refused send; channel "" when the socket stopped for good (shown in every chat). */
     private val _chatError = MutableStateFlow<ChatError?>(null)
     val chatError = _chatError.asStateFlow()
@@ -93,9 +75,6 @@ object Social {
         _mutedUntil.value = AppSettings.tokens.tokens?.mutedUntil
     }
 
-    /** The phone's clock corrected by the server's, as far as learned. */
-    fun serverNow() = System.currentTimeMillis() + clockSkewMs
-
     fun dismissNotice() {
         _moderation.value = null
     }
@@ -111,10 +90,6 @@ object Social {
     /** Each accepted friend's private chat channel, from the last friends list; null until one is loaded. */
     private val _channels = MutableStateFlow<Map<String, String>?>(null)
     val channels = _channels.asStateFlow()
-
-    /** The latest Clock per game id (games with a time control); the server sends one on every change. */
-    private val _clocks = MutableStateFlow<Map<String, Clock>>(emptyMap())
-    val clocks = _clocks.asStateFlow()
 
     /**
      * Open defender notices by (game id, question id), from DefenderNotice until DefenderNoticeClosed; the banner above
@@ -248,9 +223,7 @@ object Social {
         _chatError.value = null
         _mutedUntil.value = null
         _moderation.value = null
-        _clocks.value = emptyMap()
         _notices.value = emptyMap()
-        clockSkewMs = 0
         _unread.value = emptyMap()
         _channels.value = null
     }
@@ -286,13 +259,12 @@ object Social {
             is ModerationNotice -> onModerationNotice(message)
             is Presence -> _presence.update { it + (message.username to message.online) }
             is LobbyUpdate -> {
-                if (message.game.status == "running" && !message.deleted) learnSkew(listOf(message.game))
                 // a full buffer (64 behind) drops one: reload then, rather than show a list that is wrong
                 if (!_gameUpdates.tryEmit(message)) _lobbyVersion.update { it + 1 }
             }
             // the Online screen's reload takes the friends list too
             is FriendsChanged -> _lobbyVersion.update { it + 1 }
-            is Clock -> _clocks.update { it + (message.gameId to message) }
+            is Clock -> Unit // older servers still send turn clocks; the app shows none
             is DefenderNotice -> {
                 val key = message.gameId to message.questionId
                 _notices.update { it + (key to message) }
@@ -367,6 +339,5 @@ object Social {
     }
 
     private const val MAX_MESSAGES = 200
-    private const val MAX_SKEW_MS = 60 * 60_000L
     private const val AWAY_DELAY_MS = 5_000L
 }

@@ -125,28 +125,26 @@ second emulator.
    "Wrong password" and the lobby chat still works; the right one returns to the login form, and
    the user is `deleted-<id>` in the `users` table.
 
-## 7. Clocks, standing orders and the turn notification (milestone 3b)
+## 7. Pace, take-over, standing orders and the turn notification (milestone 3b, no clocks)
 
-Start the server with `DEV_MODE=true` in `.env` (time travel). One emulator as alice; `$ALICE` is her
-token (login as in section 5).
+Start the server with `DEV_MODE=true` in `.env`. Two emulators as alice and bob on one team; `$ALICE` is
+alice's token (login as in section 5).
 
 1. Online screen: the system asks for notifications (and local network) once; allow both.
-2. New online game > Minimap; on the setup screen the clock chip > "Blitz" 3 min + 0 s (the chip reads
-   "Blitz 3 min/turn"), Italians "Fast AI", "More" > "AI takes over" ticked; Ready. In the game the
-   clock bar shows alice's time counting down in bold with ▸.
-3. Time travel past the clock: `curl -X POST localhost:8080/admin/clock/advance -H "Authorization:
-   Bearer $ALICE" -H 'Content-Type: application/json' -d '{"gameId":"<id>","millis":200000}'`.
-   The open dialog closes by itself (no answer is sent), the next phase follows, and soon "AI is
-   playing your seat" shows with "I'm back". Press it: the text reads "…until your next turn", and
-   at alice's next turn the questions come to the phone again, with a full 3:00 on her clock.
-4. A correspondence game (Clock "Correspondence", 1 day): menu > Vacation > 2 days. The clock bar's
-   deadline moves by two days, and the open dialog stays open.
-5. Menu > Standing orders: defender mode "Standing", casualties "Cheapest first", Save; open it
+2. New online game > Minimap; on the setup screen the pace chip reads "No preference"; its menu offers
+   "Live", "A few hours" and "One turn a day". "More" shows "Abandoned after 30 days" (on) and
+   "Spectators", nothing about AI or resigning; Rated needs no pace. After Ready the cards read
+   "Your turn · <pace>" and show no running time; the game has no clock bar or timer.
+3. Take over: bob leaves a question open for 72 h (in the server DB: `update waiting set since = since - 259200000 where ...`, 72 h; the app refetches
+   every 10 min, or reopen the game); in alice's game menu "Take over bob" appears (not before). Confirm: bob's seats are alice's
+   and bob counts as resigned. Too early (403) or not running (409) show the server's message in the
+   dialog.
+4. Menu > Standing orders: defender mode "Standing", casualties "Cheapest first", Save; open it
    again, the values are kept. When the Italian AI attacks, no casualty dialog appears on the phone.
-6. Turn notification: quit to the Online screen, then menu > "Check turns now" while a question of
+5. Turn notification: quit to the Online screen, then menu > "Check turns now" while a question of
    alice waits: a notification "Your turn: Minimap" appears; tapping it opens the app. Repeating it
    for the same question shows nothing new.
-7. Leaving the app (needs push, see `app/google-services.json`): two humans in a blitz game, alice
+6. Leaving the app (needs push, see `app/google-services.json`): two humans in a game, alice
    ends her turn and presses Home. After 5 s the server shows her offline (`/admin/status` or bob's
    friend list); when bob attacks her, a "Battle decision · Choose casualties · <territory> · Minimap"
    notification arrives within the 30 s window and its tap opens the casualty dialog. Back in the
@@ -159,7 +157,7 @@ token (login as in section 5).
 2. Carol (Online screen, log out and in as carol): Lobby tab > "Running games" lists the game with
    Watch. Watch: the game screen opens read-only with "Watching · save N (a few saves behind)" at
    the bottom, N = the server's version − 3. No dialog ever opens; the menu has no Standing orders or
-   Vacation.
+   take-over.
 3. Carol's chat button: the spectator chat (`spectate:<id>`). A message from carol shows; alice's
    `GET /chat/spectate:<id>` gives "No such chat", and her game chat does not contain it.
 4. `curl localhost:8080/games/<id>/save?spectate=true&version=<latest>` as carol: 403; without
@@ -203,7 +201,7 @@ Two emulators as in section 1, alice and bob friends, the server without mail is
    green). Visibility "Friends".
 2. Bob: Lobby tab lists the game; tap it: the same setup screen, Italians "Take seat". Alice's
    screen shows bob on Italians without a reload (LobbyUpdate).
-3. Alice changes her own row (Russians dropdown > alice again, or a chip such as the clock): bob
+3. Alice changes her own row (Russians dropdown > alice again, or a chip such as the pace): bob
    keeps Italians, and both Ready marks are cleared.
 4. Bob turns off his network for a moment (`svc wifi disable; svc data disable`, then enable):
    his screen still sees the start, because seat holders poll every 10 s.
@@ -224,15 +222,14 @@ Two emulators as in section 1 (alice and bob friends), server with `DEV_MODE=tru
    players needed – play against the AI offline" shows and Ready is disabled. Forcing it
    (`curl -X POST /games/{id}/ready` with `{"ready":true}`) answers 409. Inviting bob to a seat
    removes the hint.
-3. Clocks in the lists: start a game with a clock (Blitz). Both Games tabs show "Your turn · m:ss"
-   or "Waiting for … · m:ss", counting down. When the turn passes, the card changes without
+3. Turns in the lists: start a game with a pace ("Live"). Both Games tabs show "Your turn · Live"
+   or "<name> to move · Live", no timer. When the turn passes, the card changes without
    Refresh (a `LobbyUpdate`; the server log shows no `GET /games` for it).
 4. Friends push: alice removes bob and sends a new request; bob's Friends tab shows the change and
    the request without Refresh; bob accepts and alice sees him at once.
-5. B1 and B3: during a battle the clock bar (and the takeover banner after a time travel past the
-   deadline: `POST /admin/clock/advance`) shows above the battle window. A chat message from the
+5. B1 and B3: during a battle a lost connection shows above the battle window. A chat message from the
    other device puts an unread badge on the in-game chat button.
-6. Final round: a finished game (e.g. resign both seats to the AI with time travel, or an AI win)
+6. Final round: a finished game (e.g. both humans give up, or an AI win)
    and an aborted one show "Round N" and their result on the Games card.
 7. Replay: a finished game's Replay on a profile opens the history view at step 1 with "Back to
    game"; Back asks "Leave replay?" and returns to the profile.

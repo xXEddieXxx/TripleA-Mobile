@@ -251,6 +251,10 @@ internal object Samples {
                 maps = listOf(MapProgressDto("worldwariiclassic", 1, listOf("Russians"))),
             ),
         ),
+        RestSample(CreateGameRequest.serializer(), CreateGameRequest("minimap", "Minimap", seats, timeControl = TimeControlDto("daily"), abandonAfterDays = 0)),
+        RestSample(UpdateGameRequest.serializer(), UpdateGameRequest(abandonAfterDays = 30)),
+        RestSample(GameInfoDto.serializer(), lobbyGame.copy(status = "running", abandonAfterDays = 0, waitingSince = mapOf("bob" to 1_800_000_000_000))),
+        RestSample(TakeOverRequest.serializer(), TakeOverRequest("bob")),
     )
 
     private val modAction get() = ModActionDto(9, "mod", "bob", "mute", 2, "spam", 1_800_000_600_000, 1_800_000_000_000)

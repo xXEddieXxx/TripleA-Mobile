@@ -70,7 +70,6 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -116,7 +115,6 @@ import org.triplea.mobile.online.client.ServerApi
 import org.triplea.mobile.protocol.FriendDto
 import org.triplea.mobile.protocol.GameInfoDto
 import org.triplea.mobile.protocol.LobbyUpdate
-import org.triplea.mobile.protocol.TurnInfoDto
 import java.nio.file.Path
 
 
@@ -193,7 +191,7 @@ fun OnlineScreen(
             try {
                 val (mine, lobby, friendList) = withContext(Dispatchers.IO) {
                     Social.resetPresence()
-                    Triple(server.games().also(Social::learnSkew), server.lobby(), server.friends()).also { Social.loadBlocks() }
+                    Triple(server.games(), server.lobby(), server.friends()).also { Social.loadBlocks() }
                 }
                 val me = username.orEmpty()
                 games = pushed.fold(mine) { list, update -> LobbyLists.mine(list, update, me) }
@@ -440,7 +438,7 @@ private fun ColumnScope.GamesTab(
                 item(key = "h$title") { Heading("$title · ${list.size}") }
                 items(list, key = { it.id }) { game -> GameCard(game, me, previews[game.mapName], enabled = !busy) { onOpen(game) } }
             }
-            section("Your turn", mine.sortedBy { it.turnDeadline ?: Long.MAX_VALUE })
+            section("Your turn", mine.sortedBy { it.turnSince ?: Long.MAX_VALUE })
             section("Waiting", waiting)
             section("Setting up", setup)
             if (done.isNotEmpty()) {
@@ -574,59 +572,22 @@ private fun LoginForm(
     ) { Text("Register") }
 }
 
-/** "5 min", "2 h", "3 d": how long a turn without a clock has lasted. */
-private fun since(millis: Long): String {
-    val minutes = millis.coerceAtLeast(0) / 60_000
-    return when {
-        minutes < 60 -> "$minutes min"
-        minutes < 48 * 60 -> "${minutes / 60} h"
-        else -> "${minutes / (24 * 60)} d"
-    }
-}
-
-/** Who is to move in a running game and the time shown for it: the clock, else how long the turn has lasted. */
-private class TurnView(val nation: String, val username: String?, val ai: Boolean, val mine: Boolean, val time: String?, val clocked: Boolean)
-
-/**
- * The turn of a running game. A running clock counts down locally to the server's deadline, on the server's time
- * ([Social.clockSkewMs]); without a clock the time is how long the turn has lasted.
- */
-@Composable
-private fun rememberTurn(game: GameInfoDto, me: String): TurnView? {
-    val listed = game.turn ?: return null
-    // the game's latest Clock is newer than the card: whose clock runs (a defender in a battle, too) and until when
-    val latest = Social.clocks.collectAsState().value[game.id]
-    val running = latest?.running
-    val turn = game.seats.firstOrNull { running != null && running != listed.username && it.username == running }
-        ?.let { TurnInfoDto(it.nation, running, ai = false) } ?: listed
-    val deadline = if (latest != null) latest.deadline.takeIf { running != null } else game.turnDeadline
-    val now by produceState(System.currentTimeMillis() + Social.clockSkewMs, deadline) {
-        while (deadline != null) {
-            value = System.currentTimeMillis() + Social.clockSkewMs
-            delay(1000 - value % 1000)
-        }
-    }
-    val clock = deadline?.let { clockText(it - now) } ?: (latest?.clocks?.get(turn.username) ?: game.turnRemainingMs)?.let(::clockText)
-    return TurnView(turn.nation, turn.username, turn.ai, mine = !turn.ai && turn.username == me, time = clock ?: game.turnSince?.let { since(now - it) }, clocked = clock != null)
-}
-
-/** One line on how a game stands: whose turn and the time, how far a setup is, or the result of a finished game. */
-@Composable
+/** One line on how a game stands: whose turn and the pace, how far a setup is, or the result of a finished game. */
 private fun gameStatus(game: GameInfoDto, me: String): String = when (game.status) {
-    "running" -> rememberTurn(game, me)?.let { turn ->
+    "running" -> game.turn?.let { turn ->
         val who = when {
             turn.ai -> "AI to move"
-            turn.mine -> "Your turn"
+            turn.username == me -> "Your turn"
             else -> "${turn.username ?: displayName(turn.nation)} to move"
         }
-        // a clock counts down, a turn without one shows how long it has lasted
-        listOfNotNull(who, turn.time?.let { if (turn.clocked) "$it left" else "for $it" }).joinToString(" · ")
+        listOfNotNull(who, game.timeControl?.let(::paceLabel)).joinToString(" · ")
     }.orEmpty()
     "lobby" -> {
         // free seats first, as they hold the start up longest
         val free = game.seats.count { it.kind == "OPEN" }
         val humans = game.seats.filter { it.kind == "HUMAN" }
-        if (free > 0) "$free free · ${visibilityLabel(game)}" else "Full · ${humans.count { it.ready }}/${humans.size} ready"
+        val pace = game.timeControl?.let { " · " + paceLabel(it) }.orEmpty()
+        if (free > 0) "$free free · ${visibilityLabel(game)}$pace" else "Full · ${humans.count { it.ready }}/${humans.size} ready$pace"
     }
     "finished" -> {
         val myNations = game.seats.filter { it.username == me }.map { it.nation }
