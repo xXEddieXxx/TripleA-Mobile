@@ -39,8 +39,11 @@ private class ResultRow(val nation: String, val player: String?, val outcome: St
 private class ResultContent(val rows: List<ResultRow>?, val unlocks: List<String>)
 
 /** "Achievement unlocked: First Victory" for a badge id, "New icon: Germans armour" for an icon id, null for an id from a newer server. */
-private fun unlockLine(id: String): String? = Achievements.badge(id)?.let { "Achievement unlocked: ${it.name}" }
-    ?: if (id.startsWith("unit:") || id.startsWith("flag:")) "New icon: ${iconLabel(id)}" else null
+private fun unlockLine(id: String): String? = when {
+    id.startsWith("unit:") || id.startsWith("flag:") -> "New icon: ${iconLabel(id)}"
+    SHOW_ACHIEVEMENTS -> Achievements.badge(id)?.let { "Achievement unlocked: ${it.name}" }
+    else -> null
+}
 
 /** A resignation stays one even if the team won later, as in the stats; [draw]: a rated game without winners. */
 private fun outcome(nation: String, winners: List<String>, resigned: Boolean, draw: Boolean) = when {

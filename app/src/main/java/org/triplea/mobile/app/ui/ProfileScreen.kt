@@ -280,8 +280,10 @@ fun ProfileScreen(username: String, onBack: () -> kotlin.Unit, onOpenGame: () ->
                 ) { Text("Save") }
             }
             Stats(shown, previews)
-            AchievementsSection(shown) { info = it }
-            MapsSection(shown, previews) { info = it }
+            if (SHOW_ACHIEVEMENTS) {
+                AchievementsSection(shown) { info = it }
+                MapsSection(shown, previews) { info = it }
+            }
             Heading("Recent games")
             if (shown.recentGames.isEmpty()) EmptyState(Icons.Filled.History, "No finished games yet")
             shown.recentGames.forEach { game ->
@@ -324,6 +326,9 @@ private fun Stats(profile: ProfileDto, previews: Map<String, Path?>) {
         }
     }
 }
+
+/** Achievements are hidden until they are reworked (#38); the server still awards them, so turning this on shows them all. */
+internal const val SHOW_ACHIEVEMENTS = false
 
 /** The 10 general badges as tiles: earned ones in colour (a tap tells when), the others greyed with what they need. */
 @OptIn(ExperimentalLayoutApi::class)
