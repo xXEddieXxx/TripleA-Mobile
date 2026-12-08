@@ -6,6 +6,7 @@ import java.io.InvalidClassException;
 import java.io.ObjectInputStream;
 import java.io.ObjectStreamClass;
 import java.util.List;
+import org.triplea.mobile.CollSer;
 
 /**
  * An {@link ObjectInputStream} that only resolves classes of the game engine, the JDK and Guava.
@@ -37,6 +38,10 @@ public class SafeObjectInputStream extends ObjectInputStream {
     final String name = desc.getName();
     if (!isAllowed(name)) {
       throw new InvalidClassException(name, "class not allowed in a save game");
+    }
+    // mobile: List.of/Set.of/Map.of of a JVM save; Android has java.util.CollSer only from API 30
+    if ("java.util.CollSer".equals(name)) {
+      return CollSer.class;
     }
     return super.resolveClass(desc);
   }

@@ -252,7 +252,10 @@ fun OnlineSetupScreen(
         }
     }
 
-    /** "New online game" and "Change map": the first nation is mine, the others Fast AI; a map change keeps the options. */
+    /**
+     * "New online game" and "Change map": the first nation is mine, the others free seats (a game without one is not
+     * listed in the lobby); a map change keeps the options.
+     */
     fun create(pick: MobileEngine.InstalledGame) = run { server ->
         val data = MobileEngine.parseGame(pick.xmlPath).orElse(null) ?: throw IllegalStateException("Could not read ${pick.gameName}")
         val nations = data.playerList.players.map { it.name }
@@ -261,7 +264,7 @@ fun OnlineSetupScreen(
             CreateGameRequest(
                 pick.mapName,
                 pick.gameName,
-                nations.mapIndexed { i, nation -> if (i == 0) SeatDto(nation, "HUMAN", me) else SeatDto(nation, "FAST_AI") },
+                nations.mapIndexed { i, nation -> if (i == 0) SeatDto(nation, "HUMAN", me) else SeatDto(nation, "OPEN") },
                 visibility = old?.visibility ?: "friends",
                 timeControl = old?.timeControl,
                 aiTakesOver = old?.aiTakesOver ?: true,

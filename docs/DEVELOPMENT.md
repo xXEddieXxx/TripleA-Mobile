@@ -66,6 +66,9 @@ Notable changes compared to the desktop engine:
 - `SafeObjectInputStream` does not allow `java.awt.*` (Android has none), so a save that carries
   AWT objects fails on the JVM tests exactly as on the phone. `GameDataManager.loadDelegates`
   loads delegate classes without initializing them before the `IDelegate` check.
+- `SafeObjectInputStream` reads `java.util.CollSer` (how a JVM serializes `List.of`, `Set.of` and
+  `Map.of`) as `org.triplea.mobile.CollSer`, which rebuilds unmodifiable collections: Android has
+  that class only from API 30, so server saves would not load on Android 10 otherwise (#40).
 
 The mobile specific API lives in `org.triplea.mobile`:
 
@@ -554,8 +557,8 @@ the game; a human seat on a phone is played through JSON messages (`protocol/`):
     the friends list's `unread`, plus live `dm:` messages from others since.
   - **Setup screen** (`OnlineSetupScreen`, route `onlineSetup?game=<id>`, milestone 3c): "New online
     game" first picks an installed game (the single player chooser; the nations come from parsing
-    its XML on the device) and creates it with defaults (first nation me, the others Fast AI,
-    visibility Friends), then everything is edited live. A map card (preview, nations, "Change
+    its XML on the device) and creates it with defaults (first nation me, the others free
+    seats, so the game shows in the lobby; visibility Friends), then everything is edited live. A map card (preview, nations, "Change
     map" while nobody else holds a seat: a new game with the same options replaces the old one,
     as there is no server call to change the map; so the game id changes, an invite code shared
     for a link game no longer works and the old game's chat is not carried over), chips for visibility, clock and "More" (AI takes

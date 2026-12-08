@@ -29,8 +29,9 @@ class AppUpdaterTest {
     @Test
     fun devBuildsCompareByDay() {
         assertTrue(AppUpdater.isNewer("dev-20261113-f12db3d", "dev-20261109-6314ba5"))
-        // same day: the other build may be the older one, so it waits for the next day
-        assertFalse(AppUpdater.isNewer("dev-20261113-f12db3d", "dev-20261113-aaaaaaa"))
+        // same day, another commit: the rolling release only moves forward, so it is the newer build
+        assertTrue(AppUpdater.isNewer("dev-20261113-f12db3d", "dev-20261113-aaaaaaa"))
+        assertTrue(AppUpdater.isNewer("beta-20261208-1c2399e", "beta-20261208-894779b"))
         assertFalse(AppUpdater.isNewer("dev-20261113-f12db3d", "dev-20261113-f12db3d"))
         assertFalse(AppUpdater.isNewer("dev-20261109-6314ba5", "dev-20261113-f12db3d"))
     }
@@ -79,7 +80,8 @@ class AppUpdaterTest {
         assertEquals("dev", AppUpdater.channelOf("dev-20261208-abc1234"))
         assertNull(AppUpdater.channelOf("0.4.2"))
         assertTrue(AppUpdater.isNewer("beta-20261209-abc1234", "beta-20261208-abc1234"))
-        assertFalse(AppUpdater.isNewer("beta-20261208-bbb1234", "beta-20261208-abc1234"))
+        assertTrue(AppUpdater.isNewer("beta-20261208-bbb1234", "beta-20261208-abc1234"))
+        assertFalse(AppUpdater.isNewer("beta-20261208-abc1234", "beta-20261208-abc1234"))
         assertFalse(AppUpdater.isNewer("dev-20261209-abc1234", "beta-20261208-abc1234"))
         assertFalse(AppUpdater.isNewer("beta-20261209-abc1234", "dev-20261208-abc1234"))
         assertFalse(AppUpdater.isNewer("0.5.0", "beta-20261208-abc1234"))

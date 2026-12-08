@@ -96,8 +96,9 @@ object AppUpdater {
         job = scope.launch {
             val now = System.currentTimeMillis()
             val sinceLast = now - prefs.getLong("lastCheck", 0)
-            // a clock set back makes sinceLast negative: check again then
-            if (!force && sinceLast in 0 until CHECK_INTERVAL_MS) {
+            // a clock set back makes sinceLast negative: check again then. An offer found for another installed version
+            // (a build installed by hand since) may be older than it on the same day: check again then too
+            if (!force && sinceLast in 0 until CHECK_INTERVAL_MS && prefs.getString("availableFor", null) == installedVersion) {
                 // a release found by the last check is still shown after a restart
                 val cached = prefs.getString("available", null)?.let { runCatching { fromJson(JSONObject(it)) }.getOrNull() }
                 if (cached != null && isNewer(cached.version)) {
@@ -123,6 +124,7 @@ object AppUpdater {
                 prefs.edit {
                     putLong("lastCheck", now)
                     putString("available", toJson(release).toString())
+                    putString("availableFor", installedVersion)
                     // "Check now" brings a skipped version back, once GitHub has answered
                     if (force) remove("skipped")
                 }
@@ -174,7 +176,7 @@ object AppUpdater {
             // a verified download only needs the installer again; otherwise the offer may be stale
             val release = if (retry && !isDownloaded(offered)) {
                 runCatching { fetchNewest() }.getOrNull()?.takeIf { isNewer(it.version) }
-                    ?.also { fresh -> prefs.edit { putString("available", toJson(fresh).toString()) } } ?: offered
+                    ?.also { fresh -> prefs.edit { putString("available", toJson(fresh).toString()); putString("availableFor", installedVersion) } } ?: offered
             } else {
                 offered
             }
@@ -318,13 +320,19 @@ object AppUpdater {
     internal fun parseVersion(version: String): List<Int>? =
         Regex("""v?(\d+)\.(\d+)\.(\d+)""").matchEntire(version.trim())?.groupValues?.drop(1)?.map { it.toInt() }
 
-    /** Release builds compare version numbers; dev and beta builds (`dev-<yyyyMMdd>-<commit>`) the day, within their channel. */
+    /**
+     * Release builds compare version numbers; dev and beta builds (`dev-<yyyyMMdd>-<commit>`) the day, within their
+     * channel, and on the same day the commit: the candidate comes from the rolling release, which only moves forward,
+     * so another commit of the same day is the newer build.
+     */
     internal fun isNewer(candidate: String, installed: String): Boolean {
         val channel = channelOf(installed)
         if (channel != null) {
             val day = { v: String -> v.removePrefix("$channel-").substringBefore('-') }
-            // a build of the same day may be older (all builds of a channel share one versionCode): wait for the next day
-            return candidate.startsWith("$channel-") && day(candidate) > day(installed)
+            // shortcut: a build installed by hand that is newer than the release (a workflow artifact) is offered the
+            // release's older build of the same day; compare the asset's upload time with the install time if that matters
+            return candidate.startsWith("$channel-") &&
+                (day(candidate) > day(installed) || (day(candidate) == day(installed) && candidate != installed))
         }
         val a = parseVersion(candidate) ?: return false
         val b = parseVersion(installed) ?: return false

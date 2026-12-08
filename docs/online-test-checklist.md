@@ -35,7 +35,7 @@ In the mobile repo build the debug APK once: `./gradlew :app:assembleDebug`.
    (`ACCESS_LOCAL_NETWORK`); without it the login times out on `10.0.2.2`.
 4. Make alice and bob friends (Friends tab: alice "Add friend" `bob`, bob Accept). Emulator 1:
    log in as `alice`. New online game > Minimap: the setup screen opens with Russians "alice" and
-   Italians "Fast AI". Italians' dropdown > "Invite friend…" > bob. Press "Ready".
+   Italians "Free". Italians' dropdown > "Invite friend…" > bob. Press "Ready".
 5. Emulator 2: log in as `bob`. The game is in his Games tab; open it, press "Ready". Both lists change to
    "Round 1" without Refresh (LobbyUpdate); alice's card shows "Your turn", bob's "you: Italians".
    Alice opens the game at Round 1, Russians, Purchase.

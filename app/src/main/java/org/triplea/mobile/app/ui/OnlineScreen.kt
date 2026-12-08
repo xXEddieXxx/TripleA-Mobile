@@ -479,13 +479,18 @@ private fun ColumnScope.LobbyTab(
     onOpenSetup: (String) -> kotlin.Unit,
     onWatch: (GameInfoDto) -> kotlin.Unit,
 ) {
-    val joinable = lobbyGames.filter { game -> game.status == "lobby" && game.seats.none { it.username == me } && game.seats.any { it.kind == "OPEN" } }
+    val (joinable, full) = lobbyGames.filter { game -> game.status == "lobby" && game.seats.none { it.username == me } }
+        .partition { game -> game.seats.any { it.kind == "OPEN" } }
+    // a full game is only of use to someone who may watch it once it starts
+    val upcoming = full.filter { it.allowSpectators }
     // running games the server lets me watch; version 0: no save old enough for spectators yet
     val watchable = lobbyGames.filter { it.status == "running" && it.version > 0 }
     LazyColumn(Modifier.weight(0.5f), verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(vertical = 4.dp)) {
         item(key = "hOpen") { Heading("Open games · ${joinable.size}") }
         if (joinable.isEmpty()) item(key = "none") { EmptyState(Icons.Filled.Public, "No open games right now", Modifier.padding(vertical = 0.dp)) }
         items(joinable, key = { it.id }) { game -> LobbyCard(game, me, previews[game.mapName], enabled = !busy) { onOpenSetup(game.id) } }
+        if (upcoming.isNotEmpty()) item(key = "hFull") { Heading("Full · starting soon · ${upcoming.size}") }
+        items(upcoming, key = { it.id }) { game -> LobbyCard(game, me, previews[game.mapName], enabled = !busy) { onOpenSetup(game.id) } }
         item(key = "code") { TextButton(onClick = onJoinByCode, enabled = !busy) { Text("Join with an invite code") } }
         if (watchable.isNotEmpty()) item(key = "hWatch") { Heading("Live · ${watchable.size}") }
         items(watchable, key = { "w" + it.id }) { game -> WatchCard(game, me, previews[game.mapName], enabled = !busy) { onWatch(game) } }
@@ -621,7 +626,7 @@ private fun gameStatus(game: GameInfoDto, me: String): String = when (game.statu
         // free seats first, as they hold the start up longest
         val free = game.seats.count { it.kind == "OPEN" }
         val humans = game.seats.filter { it.kind == "HUMAN" }
-        if (free > 0) "$free free · ${visibilityLabel(game)}" else "${humans.count { it.ready }}/${humans.size} ready"
+        if (free > 0) "$free free · ${visibilityLabel(game)}" else "Full · ${humans.count { it.ready }}/${humans.size} ready"
     }
     "finished" -> {
         val myNations = game.seats.filter { it.username == me }.map { it.nation }
