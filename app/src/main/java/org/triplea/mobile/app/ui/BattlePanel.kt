@@ -119,15 +119,20 @@ fun BattleWindow(
     val dyingSet = remember(battle.dying) { battle.dying.toHashSet() }
     val attackGroups = remember(battle.attackingUnits, strengths, dyingSet) { groupByStrength(battle.attackingUnits, strengths?.attackers, dyingSet) }
     val defendGroups = remember(battle.defendingUnits, strengths, dyingSet) { groupByStrength(battle.defendingUnits, strengths?.defenders, dyingSet) }
-    val strengthsPresent = remember(attackGroups, defendGroups, battle.lastDiceByStrength) {
-        (attackGroups.keys + defendGroups.keys + battle.lastDiceByStrength.keys).filter { it >= 0 }.sorted()
+    // both sides' dice of this round, so the attacker's stay in sight after the defender rolled
+    val attackerDice = battle.diceThisRound[battle.attacker].orEmpty()
+    val defenderDice = battle.diceThisRound[battle.defender].orEmpty()
+    val strengthsPresent = remember(attackGroups, defendGroups, attackerDice, defenderDice) {
+        (attackGroups.keys + defendGroups.keys + attackerDice.keys + defenderDice.keys).filter { it >= 0 }.sorted()
     }
-    val attackerRolled = battle.lastDiceSide == battle.attacker && battle.lastDice.isNotEmpty()
-    val defenderRolled = battle.lastDiceSide == battle.defender && battle.lastDice.isNotEmpty()
     val status = battleStatus(battle, casualtyRequest, notice)
     // losses are chosen right on the front line: tapping a unit of the side that was hit marks it
     val choice = remember(casualtyRequest) { casualtyRequest?.let { CasualtyChoice(it) } }
     val hitSide = casualtyRequest?.hit?.name
+    // the losses being chosen count in that side's tally at once, marked "choosing", so it never says "no losses"
+    val choosing = choice?.killed?.values?.sum() ?: 0
+    val attackerChoosing = if (hitSide == battle.attacker) choosing else 0
+    val defenderChoosing = if (hitSide == battle.defender) choosing else 0
     // the badge with the chosen losses goes on the first tile (lowest strength) of a unit type
     val badgeStrength: Map<Pair<String, String>, Int> = remember(attackGroups, defendGroups, hitSide) {
         val groups = if (hitSide == battle.attacker) attackGroups else defendGroups
@@ -211,7 +216,7 @@ fun BattleWindow(
                 val attackerLost = battle.lossesByRound.flatMap { it.attackerLost }
                 val defenderLost = battle.lossesByRound.flatMap { it.defenderLost }
                 Row(Modifier.fillMaxWidth().padding(top = 2.dp, bottom = if (compact) 2.dp else 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    SideHeader(battle.attacker, attackerColor, strengths?.attackers, images, left = true, modifier = Modifier.weight(1f), losses = if (compact) attackerLost else null)
+                    SideHeader(battle.attacker, attackerColor, strengths?.attackers, images, left = true, modifier = Modifier.weight(1f), losses = if (compact) attackerLost else null, choosing = attackerChoosing)
                     // the direction of the attack: from the attacker towards the defender
                     Text(
                         "›››",
@@ -220,7 +225,7 @@ fun BattleWindow(
                         color = attackerColor,
                         modifier = Modifier.padding(horizontal = 8.dp),
                     )
-                    SideHeader(battle.defender, defenderColor, strengths?.defenders, images, left = false, modifier = Modifier.weight(1f), losses = if (compact) defenderLost else null)
+                    SideHeader(battle.defender, defenderColor, strengths?.defenders, images, left = false, modifier = Modifier.weight(1f), losses = if (compact) defenderLost else null, choosing = defenderChoosing)
                 }
 
                 // ---- the front line: one row per strength, attackers facing defenders
@@ -232,8 +237,8 @@ fun BattleWindow(
                         strength = strength,
                         attackers = attackGroups[strength].orEmpty(),
                         defenders = defendGroups[strength].orEmpty(),
-                        attackerDice = if (attackerRolled) battle.lastDiceByStrength[strength].orEmpty() else emptyList(),
-                        defenderDice = if (defenderRolled) battle.lastDiceByStrength[strength].orEmpty() else emptyList(),
+                        attackerDice = attackerDice[strength].orEmpty(),
+                        defenderDice = defenderDice[strength].orEmpty(),
                         attackerColor = attackerColor,
                         defenderColor = defenderColor,
                         images = images,
@@ -245,11 +250,11 @@ fun BattleWindow(
                 }
 
                 // ---- losses so far, round by round, under each side (compact: next to the names)
-                if (!compact && battle.lossesByRound.isNotEmpty()) {
+                if (!compact && (battle.lossesByRound.isNotEmpty() || choosing > 0)) {
                     Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.Top) {
-                        LossTally(battle.lossesByRound, attacker = true, images = images, left = true, modifier = Modifier.weight(1f))
+                        LossTally(battle.lossesByRound, attacker = true, images = images, left = true, choosing = attackerChoosing, modifier = Modifier.weight(1f))
                         Spacer(Modifier.width(8.dp))
-                        LossTally(battle.lossesByRound, attacker = false, images = images, left = false, modifier = Modifier.weight(1f))
+                        LossTally(battle.lossesByRound, attacker = false, images = images, left = false, choosing = defenderChoosing, modifier = Modifier.weight(1f))
                     }
                 }
 
@@ -332,6 +337,22 @@ fun BattleWindow(
                         }
                     }
                 }
+                // over and nothing asked: the result stays until Continue, as the desktop's "Press Space to Close"
+                battle.ended -> {
+                    HorizontalDivider()
+                    Row(
+                        Modifier.fillMaxWidth().padding(start = 14.dp, end = 8.dp, top = 4.dp, bottom = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            battle.endMessage.ifBlank { "The battle is over" },
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Button(onClick = onDismiss, contentPadding = PaddingValues(horizontal = 18.dp)) { Text("Continue") }
+                    }
+                }
             }
         }
     }
@@ -366,8 +387,11 @@ private fun RetreatFooter(request: RetreatRequest) {
             Spacer(Modifier.width(4.dp))
         }
         if (targets.size == 1) {
+            // only planes left: the engine "retreats" them to the battle territory itself; they leave the fight and
+            // fly home in Non Combat Move, so "To <the battle territory>" would read as nonsense
+            val planesOnly = targets[0] == request.battleTerritory
             FilledTonalButton(onClick = { request.complete(Optional.of(targets[0])) }, contentPadding = PaddingValues(horizontal = 12.dp)) {
-                Text("To ${targets[0].name}", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(if (planesOnly) "Retreat planes" else "To ${targets[0].name}", maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         } else if (targets.isNotEmpty()) {
             FilledTonalButton(onClick = { menu = true }, contentPadding = PaddingValues(horizontal = 12.dp)) { Text("Retreat to\u2026") }
@@ -521,6 +545,8 @@ private fun SideHeader(
     left: Boolean,
     modifier: Modifier = Modifier,
     losses: List<Unit>? = null,
+    // the losses this side is choosing right now (counted in with "· choosing")
+    choosing: Int = 0,
 ) {
     val flag = remember(player, images) { images?.getNow("flags/$player.png", listOf("flags/$player.png", "flags/${player}_small.png")) }
     Row(
@@ -553,10 +579,11 @@ private fun SideHeader(
             }
         }
         val tally: @Composable () -> kotlin.Unit = {
-            if (!losses.isNullOrEmpty()) {
+            val text = losses?.let { lossText(it.size, choosing) }
+            if (losses != null && text != null) {
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    "−${losses.size}",
+                    text,
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.error,
@@ -678,18 +705,25 @@ private fun DiceStack(dice: List<Pair<Int, Boolean>>, size: Int = 15) {
 
 private const val MAX_STACK = 12
 
+/** "−3", with the losses being chosen added ("−3 · choosing"); null when there are none. */
+internal fun lossText(lost: Int, choosing: Int): String? = when {
+    choosing > 0 -> "−${lost + choosing} · choosing"
+    lost > 0 -> "−$lost"
+    else -> null
+}
+
 /** The losses of one side, round by round: "R1" and the lost units as faded icons. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun LossTally(losses: List<RoundLosses>, attacker: Boolean, images: ImageCache?, left: Boolean, modifier: Modifier = Modifier) {
+private fun LossTally(losses: List<RoundLosses>, attacker: Boolean, images: ImageCache?, left: Boolean, choosing: Int = 0, modifier: Modifier = Modifier) {
     val rounds = losses.filter { (if (attacker) it.attackerLost else it.defenderLost).isNotEmpty() }
     val total = rounds.sumOf { (if (attacker) it.attackerLost else it.defenderLost).size }
     Column(modifier, horizontalAlignment = if (left) Alignment.Start else Alignment.End) {
         Text(
-            if (total == 0) "no losses" else "−$total",
+            lossText(total, choosing) ?: "no losses",
             style = MaterialTheme.typography.labelLarge,
             fontWeight = FontWeight.Bold,
-            color = if (total == 0) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
+            color = if (total + choosing == 0) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
         )
         rounds.takeLast(4).asReversed().forEach { round ->
             val units = if (attacker) round.attackerLost else round.defenderLost

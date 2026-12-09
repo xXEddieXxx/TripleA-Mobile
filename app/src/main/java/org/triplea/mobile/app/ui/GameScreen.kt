@@ -153,6 +153,7 @@ import org.triplea.map.game.notes.GameNotes
 import androidx.compose.ui.unit.dp
 import games.strategy.engine.data.GamePlayer
 import games.strategy.engine.data.GameStep
+import games.strategy.triplea.delegate.Matches
 import games.strategy.engine.data.ProductionRule
 import games.strategy.engine.data.Territory
 import games.strategy.triplea.attachments.TerritoryAttachment
@@ -615,11 +616,14 @@ fun GameScreen(onQuit: () -> kotlin.Unit, onOpenForum: (GameThread) -> kotlin.Un
     /** One tap on a unit icon: takes one more unit of that stack along, wraps around to none. */
     fun tapStack(request: MoveRequest, territory: Territory, stack: UnitStack) {
         selectedTerritory = territory.name
-        val movable = MoveHelper.movableUnits(session, request.player, territory).toHashSet()
+        val movable = MoveHelper.movableUnits(session, request.player, territory, request.nonCombat).toHashSet()
         val inStack = MoveHelper.mostMovementFirst(session, stack.units.filter { it in movable })
         if (inStack.isEmpty()) {
             // enemy or allied units: nothing to say, the territory is simply selected
-            if (stack.ownerName == request.player.name) toast("${stack.typeName} in ${territory.name} cannot move any more")
+            if (stack.ownerName == request.player.name) {
+                val combatOnly = !request.nonCombat && stack.units.any { Matches.unitCanNotMoveDuringCombatMove().test(it) }
+                toast("${stack.typeName} in ${territory.name} " + if (combatOnly) "cannot move in combat move" else "cannot move any more")
+            }
             return
         }
         movePlan = null
@@ -645,7 +649,7 @@ fun GameScreen(onQuit: () -> kotlin.Unit, onOpenForum: (GameThread) -> kotlin.Un
         val name = territory.name
         when (val request = pending) {
             is MoveRequest -> {
-                val units = MoveHelper.mostMovementFirst(session, MoveHelper.movableUnits(session, request.player, territory))
+                val units = MoveHelper.mostMovementFirst(session, MoveHelper.movableUnits(session, request.player, territory, request.nonCombat))
                 if (units.isEmpty()) {
                     selectedTerritory = name
                     toast("No units of ${request.player.name} that can still move in $name")
@@ -728,7 +732,7 @@ fun GameScreen(onQuit: () -> kotlin.Unit, onOpenForum: (GameThread) -> kotlin.Un
         if (stacks.isEmpty()) return false
         val tapped = session.mapData.getPolygons(territory.name).orEmpty()
             .firstOrNull { it.contains(tap.x.toDouble(), tap.y.toDouble()) } ?: return false
-        val movable = MoveHelper.movableUnits(session, request.player, territory).toHashSet()
+        val movable = MoveHelper.movableUnits(session, request.player, territory, request.nonCombat).toHashSet()
         val own = stacks.filter { s -> s.units.any { it in movable } }
         // the icon's middle counts: its corner is often just outside a small territory's outline
         val half = session.mapData.defaultUnitWidth * session.mapData.defaultUnitScale / 2.0
@@ -1139,11 +1143,11 @@ fun GameScreen(onQuit: () -> kotlin.Unit, onOpenForum: (GameThread) -> kotlin.Un
         }
     }
 
-    // keep floating elements away from rounded display corners and camera cutouts (fullscreen has no bar insets);
-    // the landscape map runs under visible system bars too, so there they count as well
+    // keep floating elements away from rounded display corners, camera cutouts and visible system bars: hidden bars
+    // (fullscreen) count zero, but they are visible with fullscreen off, and then the header must not sit under the clock
     val cornerInset = roundedCornerInset()
     val barsAndCutout = WindowInsets.systemBars.union(WindowInsets.displayCutout)
-    val edgeInsets = (if (landscape) barsAndCutout else WindowInsets.displayCutout).asPaddingValues()
+    val edgeInsets = barsAndCutout.asPaddingValues()
     val layoutDirection = LocalLayoutDirection.current
     val edgeStart = maxOf(edgeInsets.calculateStartPadding(layoutDirection), cornerInset, 8.dp)
     val edgeEnd = maxOf(edgeInsets.calculateEndPadding(layoutDirection), cornerInset, 8.dp)

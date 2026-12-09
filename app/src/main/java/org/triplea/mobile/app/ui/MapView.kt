@@ -407,7 +407,26 @@ fun MapView(
                 }
             }
 
-            // 3b. territory names (when zoomed in) and, on request, the PU values
+            // 3a'. the map's own markers, as the desktop draws them: convoy, kamikaze and capitol flags, blockade, victory
+            // cities, and the decorations of decorations.txt (top left at their points)
+            if (snapshot != null) {
+                for (territory in snapshot.territories) {
+                    if (territory.markers.isEmpty()) continue
+                    if (!territory.bounds.intersects(visibleLeft - 64f, visibleTop - 64f, visibleRight + 64f, visibleBottom + 64f)) continue
+                    for (marker in territory.markers) {
+                        val bitmap = images.get(marker.imagePaths.first(), marker.imagePaths) ?: continue
+                        canvas.drawBitmap(bitmap, marker.x.toFloat(), marker.y.toFloat(), paints.bitmap)
+                    }
+                }
+                for (decoration in snapshot.decorations) {
+                    if (decoration.x > visibleRight || decoration.y > visibleBottom) continue
+                    val bitmap = images.get(decoration.imagePaths.first(), decoration.imagePaths) ?: continue
+                    if (decoration.x + bitmap.width < visibleLeft || decoration.y + bitmap.height < visibleTop) continue
+                    canvas.drawBitmap(bitmap, decoration.x.toFloat(), decoration.y.toFloat(), paints.bitmap)
+                }
+            }
+
+            // 3b. territory names (when zoomed in), the map's PU images and, on request, the PU values
             if (snapshot != null) {
                 val showNames = showTerritoryNames && scale >= 0.55f
                 paints.nameText.textSize = 13f
@@ -415,8 +434,11 @@ fun MapView(
                 val dpUnit = densityScale / scale
                 val valueSize = 9f * dpUnit
                 paints.valueText.textSize = valueSize
+                // name_place/pu_place points: the text's top (drawNamesFromTopLeft) or its baseline, as on the desktop
+                val topLeftShift = if (snapshot.namesFromTopLeft) 13f else 0f
                 for (territory in snapshot.territories) {
-                    if (territory.isWater) continue
+                    // sea zones have a name only when the map asks for it (showSeaZoneNames), or PUs as convoy centers
+                    if (territory.isWater && !territory.drawName && territory.production <= 0) continue
                     if (!territory.bounds.intersects(visibleLeft, visibleTop, visibleRight, visibleBottom)) continue
                     var nameBottom = -1f
                     var nameCenterX = territory.centerX.toFloat()
@@ -426,7 +448,7 @@ fun MapView(
                         val y: Float
                         if (territory.nameX != null && territory.nameY != null) {
                             x = territory.nameX.toFloat()
-                            y = territory.nameY.toFloat() + 13f
+                            y = territory.nameY.toFloat() + topLeftShift
                         } else {
                             x = territory.centerX - width / 2f
                             y = territory.bounds.top + (territory.bounds.height() * 0.3f)
@@ -436,7 +458,30 @@ fun MapView(
                         nameBottom = y + 2f
                         nameCenterX = x + width / 2f
                     }
-                    if (showTerritoryValues && (territory.production > 0 || territory.isVictoryCity)) {
+                    // the map's PU images (PUs/<n>.png), always, as part of the map art; without them the value pill on request
+                    val puKey = "PUs/${territory.production}.png"
+                    val puImage = if (snapshot.drawResources && territory.production > 0) images.get(puKey) else null
+                    if (puImage != null) {
+                        val px: Float
+                        val py: Float
+                        when {
+                            territory.puX != null && territory.puY != null -> {
+                                px = territory.puX.toFloat()
+                                py = if (snapshot.namesFromTopLeft) territory.puY.toFloat() else territory.puY.toFloat() - puImage.height
+                            }
+                            // under the name, as the desktop does without a pu_place point
+                            territory.nameX != null && territory.nameY != null -> {
+                                px = territory.nameX + paints.nameText.measureText(territory.name) / 2f - puImage.width / 2f
+                                py = territory.nameY + topLeftShift + 4f
+                            }
+                            else -> {
+                                px = territory.centerX - puImage.width / 2f
+                                py = territory.centerY - puImage.height / 2f
+                            }
+                        }
+                        canvas.drawBitmap(puImage, px, py, paints.bitmap)
+                    }
+                    if (showTerritoryValues && puImage == null && (territory.production > 0 || territory.isVictoryCity)) {
                         val label = (if (territory.isVictoryCity) "\u2605 " else "") + territory.production
                         val textWidth = paints.valueText.measureText(label)
                         val padX = 4f * dpUnit
