@@ -547,7 +547,7 @@ the game; a human seat on a phone is played through JSON messages (`protocol/`):
     "No password"; kept in `OnlineScreen` across tab switches). Password games (visibility `password`)
     show a lock; Take seat and Watch ask for the password once per process (`GamePasswordDialog`,
     `ServerApi.unlock`, `POST /games/{id}/unlock`, remembered in `unlockedGames`); the creator sets it
-    with the visibility chip. "Join with an invite code" takes the
+    with the visibility chip. The small + at the bottom right offers "New game" and "Join with code"; the latter takes the
     code (or the `<game id>:<code>` invite the copy button shares), looks the game up
     (`ServerApi.gameByCode`, `GET /games/by-code/{code}`) and offers its open seats, then opens the setup
     screen; the lobby chat underneath.

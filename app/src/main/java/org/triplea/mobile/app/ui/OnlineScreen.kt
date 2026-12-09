@@ -63,6 +63,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -418,7 +419,7 @@ fun OnlineScreen(
                 }
                 1 -> LobbyTab(
                     lobbyGames, me, previews, busy, lobbyFilter, { lobbyFilter = it }, onOpenProfile,
-                    onJoinByCode = { showJoinByCode = true }, onOpenSetup = onOpenSetup,
+                    onNew = { onOpenSetup(null) }, onJoinByCode = { showJoinByCode = true }, onOpenSetup = onOpenSetup,
                 ) {
                     if (it.visibility == "password" && it.id !in unlockedGames) watchLocked = it else open(it.id, spectate = true, known = it)
                 }
@@ -632,6 +633,7 @@ private fun ColumnScope.LobbyTab(
     filter: LobbyFilter,
     onFilter: (LobbyFilter) -> kotlin.Unit,
     onOpenProfile: (String) -> kotlin.Unit,
+    onNew: () -> kotlin.Unit,
     onJoinByCode: () -> kotlin.Unit,
     onOpenSetup: (String) -> kotlin.Unit,
     onWatch: (GameInfoDto) -> kotlin.Unit,
@@ -640,7 +642,9 @@ private fun ColumnScope.LobbyTab(
     val shown = lobbyGames.filter { game -> game.seats.none { it.username == me } && filter.matches(game) }
     val (waiting, running) = shown.partition { it.status == "lobby" }
     val (open, full) = waiting.partition { game -> game.seats.any { it.kind == "OPEN" } }
-    LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(vertical = 4.dp)) {
+    Box(Modifier.weight(1f).fillMaxWidth()) {
+    // the bottom padding keeps the last card clear of the + button
+    LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(top = 4.dp, bottom = 64.dp)) {
         item(key = "filters") { LobbyFilters(filter, onFilter) }
         if (shown.isEmpty()) item(key = "none") { EmptyState(Icons.Filled.Public, "No games match", Modifier.padding(vertical = 0.dp)) }
         if (open.isNotEmpty()) item(key = "hOpen") { Heading("Open games · ${open.size}") }
@@ -649,7 +653,26 @@ private fun ColumnScope.LobbyTab(
         items(full, key = { it.id }) { game -> LobbyCard(game, me, previews[game.mapName], "View", enabled = !busy) { onOpenSetup(game.id) } }
         if (running.isNotEmpty()) item(key = "hWatch") { Heading("Running · ${running.size}") }
         items(running, key = { "w" + it.id }) { game -> WatchCard(game, previews[game.mapName], enabled = !busy) { onWatch(game) } }
-        item(key = "code") { TextButton(onClick = onJoinByCode, enabled = !busy) { Text("Join with an invite code") } }
+    }
+    // everything to get into a game of one's own: a new one, or one by its invite code
+    var plusMenu by remember { mutableStateOf(false) }
+    Box(Modifier.align(Alignment.BottomEnd).padding(8.dp)) {
+        SmallFloatingActionButton(onClick = { plusMenu = true }) { Icon(Icons.Filled.Add, contentDescription = "new game or join with code") }
+        DropdownMenu(expanded = plusMenu, onDismissRequest = { plusMenu = false }) {
+            DropdownMenuItem(
+                text = { Text("New game") },
+                leadingIcon = { Icon(Icons.Filled.Add, contentDescription = null) },
+                enabled = !busy,
+                onClick = { plusMenu = false; onNew() },
+            )
+            DropdownMenuItem(
+                text = { Text("Join with code") },
+                leadingIcon = { Icon(Icons.Filled.Key, contentDescription = null) },
+                enabled = !busy,
+                onClick = { plusMenu = false; onJoinByCode() },
+            )
+        }
+    }
     }
     ChatBar("lobby", me, onOpenProfile)
 }
