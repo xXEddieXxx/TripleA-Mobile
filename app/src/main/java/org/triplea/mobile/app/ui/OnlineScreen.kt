@@ -1,6 +1,17 @@
 package org.triplea.mobile.app.ui
 
 import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.provider.Settings
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.filled.NotificationsOff
+import androidx.compose.material3.Surface
+import androidx.compose.material3.ButtonDefaults
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
+import androidx.core.app.ActivityCompat
+import androidx.activity.compose.LocalActivity
 import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -427,6 +438,7 @@ fun OnlineScreen(
             }
             val myTurns = games.count { isMyTurn(it, me) }
             val friendNews = friends.count { it.status == "incoming" } + friends.sumOf { f -> f.channel?.let { unread[it] } ?: 0 }
+            NotificationsOffBanner()
             PrimaryTabRow(selectedTabIndex = tab) {
                 OnlineTab(tab == 0, "Games", myTurns, "your turn") { tab = 0 }
                 OnlineTab(tab == 1, "Lobby", 0, "") { tab = 1 }
@@ -717,6 +729,54 @@ private fun ColumnScope.LobbyTab(
     PlusMenu(busy, onNew, onJoinByCode, Modifier.align(Alignment.BottomEnd))
     }
     ChatBar("lobby", me, onOpenProfile)
+}
+
+/**
+ * While notifications are off (the Android 13+ permission or the app's switch), a banner: without them nobody hears
+ * of their turn. "Turn on" asks again; Android shows no prompt after a denial, so then the app's settings open.
+ */
+@Composable
+private fun NotificationsOffBanner() {
+    val context = LocalContext.current
+    fun enabled() = NotificationManagerCompat.from(context).areNotificationsEnabled()
+    var on by remember { mutableStateOf(enabled()) }
+    // back from the system settings: read again
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { on = enabled() }
+    fun openSettings() = context.startActivity(
+        Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+    )
+    // a "Don't allow" in the prompt stays an answer; granted with the app's switch still off, only the settings help
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        on = enabled()
+        if (granted && !on) openSettings()
+    }
+    val activity = LocalActivity.current
+    if (on) return
+    Surface(
+        color = MaterialTheme.colorScheme.errorContainer,
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+    ) {
+        Row(Modifier.padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Filled.NotificationsOff, contentDescription = null, tint = MaterialTheme.colorScheme.onErrorContainer)
+            Text(
+                "Notifications are off: you won't hear when it's your turn",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onErrorContainer,
+                modifier = Modifier.weight(1f).padding(horizontal = 10.dp),
+            )
+            TextButton(colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onErrorContainer), onClick = {
+                val permission = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                // the screen asked once already: Android prompts again only while it offers a rationale, after a
+                // second denial only the settings can grant it
+                val prompts = permission && activity != null &&
+                    ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.POST_NOTIFICATIONS)
+                if (prompts) ask.launch(Manifest.permission.POST_NOTIFICATIONS) else openSettings()
+            }) { Text("Turn on") }
+        }
+    }
 }
 
 /** The small + of the Games and Lobby tabs: everything to get into a game of one's own, a new one or one by its invite code. */
