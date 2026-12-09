@@ -17,6 +17,10 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.takeOrElse
@@ -188,6 +192,8 @@ fun OnlineScreen(
     var lobbyFilter by remember { mutableStateOf(LobbyFilter()) }
     // a locked password game whose Watch asks for the password
     var watchLocked by remember { mutableStateOf<GameInfoDto?>(null) }
+    // a locked password game whose Join asks for the password first, before any seat is taken
+    var joinLocked by remember { mutableStateOf<GameInfoDto?>(null) }
     var showJoinByCode by remember { mutableStateOf(false) }
     var showMenu by remember { mutableStateOf(false) }
     var tab by rememberSaveable { mutableIntStateOf(0) }
@@ -256,6 +262,19 @@ fun OnlineScreen(
 
     /** A lobby or friends change on the server: [call], then the lists again. */
     fun change(call: (ServerApi) -> kotlin.Unit) = run(done = ::reload, call = call)
+
+    /** "Join" in the lobby: unlocks a password game with [password], takes its first free seat and opens the setup. */
+    fun join(game: GameInfoDto, password: String? = null) {
+        // taken meanwhile: the setup shows who sits where now
+        val nation = game.seats.firstOrNull { it.kind == "OPEN" }?.nation ?: return onOpenSetup(game.id)
+        run(done = { onOpenSetup(game.id) }) { server ->
+            if (password != null) {
+                server.unlock(game.id, password)
+                unlockedGames += game.id
+            }
+            joinOrForget(server, game, nation)
+        }
+    }
 
     fun open(id: String, spectate: Boolean = false, known: GameInfoDto? = null) = run { server ->
         val game = known ?: server.game(id)
@@ -420,6 +439,7 @@ fun OnlineScreen(
                 1 -> LobbyTab(
                     lobbyGames, me, previews, busy, lobbyFilter, { lobbyFilter = it }, onOpenProfile,
                     onNew = { onOpenSetup(null) }, onJoinByCode = { showJoinByCode = true }, onOpenSetup = onOpenSetup,
+                    onJoin = { if (it.visibility == "password" && it.id !in unlockedGames) joinLocked = it else join(it) },
                 ) {
                     if (it.visibility == "password" && it.id !in unlockedGames) watchLocked = it else open(it.id, spectate = true, known = it)
                 }
@@ -430,6 +450,12 @@ fun OnlineScreen(
 
     if (username == null) return
     ModerationDialog()
+    joinLocked?.let { game ->
+        GamePasswordDialog("Password for ${game.gameName}", "Join", checkLength = false, onDismiss = { joinLocked = null }) { password ->
+            joinLocked = null
+            join(game, password)
+        }
+    }
     watchLocked?.let { game ->
         GamePasswordDialog("Password for ${game.gameName}", "Watch", checkLength = false, onDismiss = { watchLocked = null }) { password ->
             watchLocked = null
@@ -567,23 +593,51 @@ private fun ColumnScope.GamesTab(
     }
 }
 
-/** The filters above the lobby list: a search, the kinds of game, the pace and "No password". */
-@OptIn(ExperimentalLayoutApi::class)
+/** One row above the lobby list: the search, and a Filter button with the number of active filters that opens them. */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun LobbyFilters(filter: LobbyFilter, onChange: (LobbyFilter) -> kotlin.Unit) {
-    Column {
+    var sheet by remember { mutableStateOf(false) }
+    Row(verticalAlignment = Alignment.CenterVertically) {
         OutlinedTextField(
             filter.query,
             { onChange(filter.copy(query = it)) },
-            placeholder = { Text("Search game or map") },
+            // one line: a wrapped placeholder makes the field twice as tall
+            placeholder = { Text("Game, map or player", maxLines = 1, overflow = TextOverflow.Ellipsis) },
             leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
             trailingIcon = {
                 if (filter.query.isNotEmpty()) IconButton(onClick = { onChange(filter.copy(query = "")) }) { Icon(Icons.Filled.Close, contentDescription = "clear search") }
             },
             singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.weight(1f),
         )
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        BadgedBox(
+            badge = { if (filter.active > 0) Badge { Text("${filter.active}") } },
+            modifier = Modifier.padding(start = 8.dp),
+        ) {
+            FilledTonalIconButton(onClick = { sheet = true }) {
+                Icon(Icons.Filled.Tune, contentDescription = if (filter.active > 0) "filters, ${filter.active} active" else "filters")
+            }
+        }
+    }
+    if (sheet) {
+        ModalBottomSheet(onDismissRequest = { sheet = false }) {
+            Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 32.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Filters", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                    if (filter.active > 0) TextButton(onClick = { onChange(LobbyFilter(query = filter.query)) }) { Text("Reset") }
+                }
+                FilterChips(filter, onChange)
+            }
+        }
+    }
+}
+
+/** The kinds of game, the pace and "No password", as chips. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun FilterChips(filter: LobbyFilter, onChange: (LobbyFilter) -> kotlin.Unit) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             FilterChip(filter.open, { onChange(filter.copy(open = !filter.open)) }, label = { Text("Open") })
             FilterChip(filter.full, { onChange(filter.copy(full = !filter.full)) }, label = { Text("Full") })
             FilterChip(filter.running, { onChange(filter.copy(running = !filter.running)) }, label = { Text("Running") })
@@ -608,10 +662,9 @@ private fun LobbyFilters(filter: LobbyFilter, onChange: (LobbyFilter) -> kotlin.
             FilterChip(
                 filter.hidePassword,
                 { onChange(filter.copy(hidePassword = !filter.hidePassword)) },
-                label = { Text("No password") },
+                label = { Text("Hide password games") },
                 leadingIcon = { Icon(Icons.Filled.Lock, contentDescription = null, Modifier.size(18.dp)) },
             )
-        }
     }
 }
 
@@ -631,6 +684,7 @@ private fun ColumnScope.LobbyTab(
     onNew: () -> kotlin.Unit,
     onJoinByCode: () -> kotlin.Unit,
     onOpenSetup: (String) -> kotlin.Unit,
+    onJoin: (GameInfoDto) -> kotlin.Unit,
     onWatch: (GameInfoDto) -> kotlin.Unit,
 ) {
     // my own games are in the Games tab
@@ -641,10 +695,21 @@ private fun ColumnScope.LobbyTab(
     // the bottom padding keeps the last card clear of the + button
     LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(top = 4.dp, bottom = 64.dp)) {
         item(key = "filters") { LobbyFilters(filter, onFilter) }
-        if (shown.isEmpty()) item(key = "none") { EmptyState(Icons.Filled.Public, "No games match", Modifier.padding(vertical = 0.dp)) }
+        if (shown.isEmpty()) {
+            item(key = "none") {
+                // a filter hides them: undo it; nothing at all: start one
+                val filtered = filter != LobbyFilter()
+                EmptyState(
+                    Icons.Filled.Public, if (filtered) "No games match" else "No games right now", Modifier.padding(vertical = 0.dp),
+                    action = if (filtered) "Reset filters" else "New game",
+                    onAction = { if (filtered) onFilter(LobbyFilter()) else onNew() },
+                )
+            }
+        }
         if (open.isNotEmpty()) item(key = "hOpen") { Heading("Open games · ${open.size}") }
-        items(open, key = { it.id }) { game -> LobbyCard(game, me, previews[game.mapName], "Join", enabled = !busy) { onOpenSetup(game.id) } }
-        if (full.isNotEmpty()) item(key = "hFull") { Heading("Full · starting soon · ${full.size}") }
+        // Join takes a free seat at once; a tap on the card only looks at the game
+        items(open, key = { it.id }) { game -> LobbyCard(game, me, previews[game.mapName], "Join", enabled = !busy, onAction = { onJoin(game) }) { onOpenSetup(game.id) } }
+        if (full.isNotEmpty()) item(key = "hFull") { Heading("Full · waiting for ready · ${full.size}") }
         items(full, key = { it.id }) { game -> LobbyCard(game, me, previews[game.mapName], "View", enabled = !busy) { onOpenSetup(game.id) } }
         if (running.isNotEmpty()) item(key = "hWatch") { Heading("Running · ${running.size}") }
         items(running, key = { "w" + it.id }) { game -> WatchCard(game, previews[game.mapName], enabled = !busy) { onWatch(game) } }
@@ -791,6 +856,8 @@ private fun GameRow(
     status: String,
     statusColor: Color = Color.Unspecified,
     statusIcon: ImageVector? = null,
+    // lobby cards: whose game it is, so two games of one map can be told apart
+    byCreator: Boolean = false,
     action: @Composable () -> kotlin.Unit = {},
 ) {
     Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -806,6 +873,7 @@ private fun GameRow(
                 }
             }
             val details = listOfNotNull(
+                game.creator.takeIf { byCreator && it.isNotEmpty() }?.let { "by $it" },
                 mapTitle(game.mapName).takeUnless { it.equals(game.gameName, ignoreCase = true) },
                 game.round.takeIf { it > 0 }?.let { "Round $it" },
             ).joinToString(" · ")
@@ -866,9 +934,20 @@ private fun GameCard(
 
 /** A lobby game I hold no seat in; Join (or a tap) opens its setup, where a free seat is taken. */
 @Composable
-private fun LobbyCard(game: GameInfoDto, me: String, preview: Path?, action: String, enabled: Boolean, onOpen: () -> kotlin.Unit) {
+private fun LobbyCard(
+    game: GameInfoDto,
+    me: String,
+    preview: Path?,
+    action: String,
+    enabled: Boolean,
+    // the button's own action; none: it opens the game as a tap on the card does
+    onAction: (() -> kotlin.Unit)? = null,
+    onOpen: () -> kotlin.Unit,
+) {
     Card(Modifier.fillMaxWidth().then(if (enabled) Modifier.clickable(onClick = onOpen) else Modifier)) {
-        GameRow(game, preview, gameStatus(game, me), statusIcon = lockOf(game)) { Button(onClick = onOpen, enabled = enabled) { Text(action) } }
+        GameRow(game, preview, gameStatus(game, me), statusIcon = lockOf(game), byCreator = true) {
+            Button(onClick = onAction ?: onOpen, enabled = enabled) { Text(action) }
+        }
     }
 }
 
@@ -887,7 +966,7 @@ private fun WatchCard(game: GameInfoDto, preview: Path?, enabled: Boolean, onWat
         game.timeControl?.let(::paceLabel),
     ).joinToString(" · ")
     Card(Modifier.fillMaxWidth().alpha(if (game.allowSpectators) 1f else 0.6f)) {
-        GameRow(game, preview, status, statusIcon = lockOf(game)) {
+        GameRow(game, preview, status, statusIcon = lockOf(game), byCreator = true) {
             if (game.allowSpectators) OutlinedButton(onClick = onWatch, enabled = enabled && watchable) { Text("Watch") }
         }
     }

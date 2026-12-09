@@ -14,7 +14,7 @@ class LobbyFilterTest {
     )
 
     private val open = game("open", "lobby", openSeat = true, pace = "daily")
-    private val full = game("full", "lobby", openSeat = false, visibility = "password")
+    private val full = game("full", "lobby", openSeat = false, visibility = "password").copy(creator = "bob")
     private val running = game("running", "running", openSeat = false, pace = "live")
     private val oldDaily = game("old", "lobby", openSeat = true, pace = "correspondence")
     private val all = listOf(open, full, running, game("done", "finished", openSeat = false), oldDaily)
@@ -31,5 +31,9 @@ class LobbyFilterTest {
         // the map name is searched with spaces for its underscores, any case
         assertEquals(listOf("open", "full", "running", "old"), shown(LobbyFilter(query = " war ii ")))
         assertEquals(emptyList<String>(), shown(LobbyFilter(query = "napoleon")))
+        // the creator is searched too
+        assertEquals(listOf("full"), shown(LobbyFilter(query = "BOB")))
+        assertEquals(0, LobbyFilter(query = "x").active)
+        assertEquals(2, LobbyFilter(open = false, pace = "live").active)
     }
 }

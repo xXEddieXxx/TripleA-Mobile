@@ -4,8 +4,8 @@ import org.triplea.mobile.protocol.GameInfoDto
 
 /**
  * What the lobby list shows: games with a free seat ([open]), full ones waiting to start ([full]), [running] ones,
- * those whose game or map name contains [query], of pace [pace] (a time control type; null: any), and with
- * [hidePassword] no password games.
+ * those whose game or map name or creator contains [query], of pace [pace] (a time control type; null: any), and
+ * with [hidePassword] no password games.
  */
 data class LobbyFilter(
     val open: Boolean = true,
@@ -15,6 +15,9 @@ data class LobbyFilter(
     val pace: String? = null,
     val hidePassword: Boolean = false,
 ) {
+    /** How many filters differ from showing everything (the search not counted: it has its own field). */
+    val active: Int get() = listOf(!open, !full, !running, pace != null, hidePassword).count { it }
+
     fun matches(game: GameInfoDto): Boolean {
         val kind = when {
             game.status == "running" -> running
@@ -24,7 +27,7 @@ data class LobbyFilter(
         }
         val text = query.trim()
         return kind &&
-            (text.isEmpty() || listOf(game.gameName, game.mapName.replace('_', ' ')).any { it.contains(text, ignoreCase = true) }) &&
+            (text.isEmpty() || listOf(game.gameName, game.mapName.replace('_', ' '), game.creator).any { it.contains(text, ignoreCase = true) }) &&
             (pace == null || game.timeControl?.type?.let { OLD_PACES[it] ?: it } == pace) &&
             !(hidePassword && game.visibility == "password")
     }

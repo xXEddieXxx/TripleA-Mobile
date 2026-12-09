@@ -545,11 +545,13 @@ the game; a human seat on a phone is played through JSON messages (`protocol/`):
   - **Games:** the player's games and "New online game". A running game opens on tap ("Your
     turn"), a finished one shows its winners, an aborted one its reason (`GameInfoDto.error`). A
     lobby game (every new game starts in status `lobby`) opens the setup screen.
-  - **Lobby:** others' games in sections Open games ("Join" or a tap opens the setup screen), Full
-    ("View") and Running ("Watch"; greyed out with "No spectators" when the game allows none), picked by
-    the filters on top (`LobbyFilter`: search over game and map name, chips Open / Full / Running, pace,
-    "No password"; kept in `OnlineScreen` across tab switches). Password games (visibility `password`)
-    show a lock; Take seat and Watch ask for the password once per process (`GamePasswordDialog`,
+  - **Lobby:** others' games, each with "by <creator>", in sections Open games ("Join" takes the first free
+    seat at once and opens the setup; a tap on the card only opens it), Full · waiting for ready ("View") and
+    Running ("Watch"; greyed out with "No spectators" when the game allows none), picked by one row on top:
+    the search (game, map and creator) and a Filter button with the number of active filters, whose sheet holds
+    the chips Open / Full / Running, pace and "Hide password games" (`LobbyFilter`, kept in `OnlineScreen`
+    across tab switches). An empty list offers "Reset filters" or "New game". Password games (visibility
+    `password`) show a lock; Join, Take seat and Watch ask for the password once per process (`GamePasswordDialog`,
     `ServerApi.unlock`, `POST /games/{id}/unlock`, remembered in `unlockedGames`); the creator sets it
     with the visibility chip. The small + at the bottom right offers "New game" and "Join with code"; the latter takes the
     code (or the `<game id>:<code>` invite the copy button shares), looks the game up
