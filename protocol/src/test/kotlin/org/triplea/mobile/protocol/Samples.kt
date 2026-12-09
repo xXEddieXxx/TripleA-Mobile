@@ -266,6 +266,7 @@ internal object Samples {
         RestSample(UpdateGameRequest.serializer(), UpdateGameRequest(visibility = "password", password = "secret")),
         RestSample(UnlockRequest.serializer(), UnlockRequest("secret")),
         RestSample(GameInfoDto.serializer(), lobbyGame.copy(visibility = "password")),
+        RestSample(GameInfoDto.serializer(), lobbyGame.copy(status = "running", turn = TurnInfoDto("Germans", "bob", away = true))),
     )
 
     private val modAction get() = ModActionDto(9, "mod", "bob", "mute", 2, "spam", 1_800_000_600_000, 1_800_000_000_000)

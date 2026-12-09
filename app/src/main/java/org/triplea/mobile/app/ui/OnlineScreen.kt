@@ -753,14 +753,14 @@ private fun LoginForm(
 }
 
 /** One line on how a game stands: whose turn and the pace, how far a setup is, or the result of a finished game. */
-private fun gameStatus(game: GameInfoDto, me: String): String = when (game.status) {
+private fun gameStatus(game: GameInfoDto, me: String, presence: Map<String, Boolean> = emptyMap()): String = when (game.status) {
     "running" -> game.turn?.let { turn ->
         val who = when {
             turn.ai -> "AI to move"
             turn.username == me -> "Your turn"
             else -> "${turn.username ?: displayName(turn.nation)} to move"
         }
-        listOfNotNull(who, game.timeControl?.let(::paceLabel)).joinToString(" · ")
+        listOfNotNull(who, "away".takeIf { isAway(turn, me, presence) }, game.timeControl?.let(::paceLabel)).joinToString(" · ")
     }.orEmpty()
     "lobby" -> {
         // free seats first, as they hold the start up longest
@@ -836,7 +836,8 @@ private fun GameCard(
     } else {
         CardDefaults.cardColors()
     }
-    val status = gameStatus(game, me)
+    val presence by Social.presence.collectAsState()
+    val status = gameStatus(game, me, presence)
     // colour plus a trophy, so the outcome never depends on colour alone
     val (statusColor, statusIcon) = when (status) {
         "Won" -> FREE_SEAT to Icons.Filled.EmojiEvents

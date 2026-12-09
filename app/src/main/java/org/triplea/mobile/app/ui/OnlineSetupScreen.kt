@@ -86,6 +86,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -176,6 +177,8 @@ internal fun paceIcon(control: TimeControlDto?) = when (control?.type) {
 }
 
 /** The computer seats of the dropdown: server kind and label. */
+// the Hard AI keeps its label for games that already have one; the menu no longer offers it (the server runs it for
+// one game at a time, so it would slow every game)
 private val computerSeats = listOf("EASY_AI" to "Easy AI", "FAST_AI" to "Fast AI", "HARD_AI" to "Hard AI", "DOES_NOTHING" to "Does nothing")
 
 /** A seat as the nation rows and the game cards show it: the player (✓ when ready), "Free" or the AI. */
@@ -272,13 +275,21 @@ fun OnlineSetupScreen(
      */
     fun create(pick: MobileEngine.InstalledGame) = run { server ->
         val data = MobileEngine.parseGame(pick.xmlPath).orElse(null) ?: throw IllegalStateException("Could not read ${pick.gameName}")
-        val nations = data.playerList.players.map { it.name }
+        // as offline: nations the map hides are the computer's (the server enforces it), the first shown one is mine
+        val players = data.playerList.players
+        val mine = players.firstOrNull { !it.isHidden }
         val old = game
         val created = server.createGame(
             CreateGameRequest(
                 pick.mapName,
                 pick.gameName,
-                nations.mapIndexed { i, nation -> if (i == 0) SeatDto(nation, "HUMAN", me) else SeatDto(nation, "OPEN") },
+                players.map { player ->
+                    when {
+                        player.isHidden -> SeatDto(player.name, if (player.isDefaultTypeDoesNothing) "DOES_NOTHING" else "FAST_AI")
+                        player == mine -> SeatDto(player.name, "HUMAN", me)
+                        else -> SeatDto(player.name, "OPEN")
+                    }
+                },
                 // the app never knows a game's password: a map change of a password game asks for it again
                 visibility = old?.visibility?.takeIf { it != "password" } ?: "friends",
                 timeControl = old?.timeControl,
@@ -512,10 +523,18 @@ fun OnlineSetupScreen(
                 OptionChip("More", Icons.Filled.Tune, !busy) { showMore = true }
             }
             current.inviteCode?.let { code -> InviteCodeRow("${current.id}:$code") }
-            val taken = current.seats.count { it.kind != "OPEN" }
-            Heading("Nations · $taken/${current.seats.size} taken")
+            // nations the map hides get no row, as offline (the server seats the computer there); read from the installed game
+            val hiddenNations by produceState(emptySet<String>(), current.mapName, current.gameName, installed) {
+                val xml = installed?.firstOrNull { sameMap(it.mapName, current.mapName) && it.gameName == current.gameName }?.xmlPath
+                value = withContext(Dispatchers.IO) {
+                    xml?.let { MobileEngine.parseGame(it).orElse(null) }?.playerList?.players?.filter { it.isHidden }?.mapTo(HashSet()) { it.name }.orEmpty()
+                }
+            }
+            val shownSeats = current.seats.filter { it.nation !in hiddenNations }
+            val taken = shownSeats.count { it.kind != "OPEN" }
+            Heading("Nations · $taken/${shownSeats.size} taken")
             LazyColumn(Modifier.weight(1f)) {
-                items(current.seats, key = { it.nation }) { seat ->
+                items(shownSeats, key = { it.nation }) { seat ->
                     val profile = listOfNotNull(seat.username?.takeIf { !busy }?.let { name -> "Profile of $name" to { onOpenProfile(name) } })
                     val options: List<Pair<String, () -> kotlin.Unit>> = profile + when {
                         !lobby || busy -> emptyList()
@@ -523,7 +542,7 @@ fun OnlineSetupScreen(
                             me to { setSeat(current, seat.nation, "HUMAN", me) },
                             "Free" to { setSeat(current, seat.nation, "OPEN") },
                             "Invite friend…" to { inviteFor = seat.nation },
-                        ) + computerSeats.map { (kind, label) -> label to { setSeat(current, seat.nation, kind) } }
+                        ) + computerSeats.filter { it.first != "HARD_AI" }.map { (kind, label) -> label to { setSeat(current, seat.nation, kind) } }
                         seat.kind == "OPEN" -> listOf(
                             "Take seat" to {
                                 if (current.visibility == "password" && current.id !in unlockedGames) passwordSeat = seat.nation

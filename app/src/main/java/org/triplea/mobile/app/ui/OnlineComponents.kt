@@ -264,6 +264,15 @@ internal fun ActivePlayersSheet(
 /** A free seat's green: readable on the light and the dark theme. */
 internal val FREE_SEAT = Color(0xFF2E9E5B)
 
+/**
+ * Whether another human to move has closed the app: live [Social.presence] once a Presence came, else what the
+ * server knew when it sent [turn].
+ */
+internal fun isAway(turn: org.triplea.mobile.protocol.TurnInfoDto, me: String, presence: Map<String, Boolean>): Boolean {
+    val name = turn.username?.takeIf { !turn.ai && it != me } ?: return false
+    return presence[name]?.not() ?: turn.away
+}
+
 /** The password lengths the server accepts for a password game. */
 internal val GAME_PASSWORD_LENGTH = 4..64
 

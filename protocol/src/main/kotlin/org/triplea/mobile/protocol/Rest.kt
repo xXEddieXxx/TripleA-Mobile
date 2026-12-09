@@ -200,9 +200,12 @@ data class GameInfoDto(
     val autoCasualties: Boolean = true,
 )
 
-/** v3: the player to move in a running game: [nation], its player's [username] (null if none) and whether the [ai] plays it. */
+/**
+ * v3: the player to move in a running game: [nation], its player's [username] (null if none) and whether the [ai] plays it.
+ * v4: [away] when that human has no connection open (the app is closed); later changes come as [Presence].
+ */
 @Serializable
-data class TurnInfoDto(val nation: String, val username: String? = null, val ai: Boolean = false)
+data class TurnInfoDto(val nation: String, val username: String? = null, val ai: Boolean = false, val away: Boolean = false)
 
 /**
  * PATCH /games/{id} (v3, creator, lobby only): the options to change; null keeps one. [noTimeControl]

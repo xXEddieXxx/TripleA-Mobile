@@ -79,7 +79,10 @@ data class PlaceableResult(
 @SerialName("answer")
 data class Answer(val questionId: Long, val reply: Reply) : ClientMessage
 
-/** Accepted friend [username] came online (first connection) or went offline (last one closed). */
+/**
+ * Accepted friend [username] came online (first connection) or went offline (last one closed). v4: also sent to the
+ * other players of the user's running games.
+ */
 @Serializable
 @SerialName("presence")
 data class Presence(val username: String, val online: Boolean) : ServerMessage

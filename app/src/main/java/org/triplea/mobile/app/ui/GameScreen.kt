@@ -188,6 +188,7 @@ import org.triplea.mobile.HistoryView
 import org.triplea.mobile.MobileEngine
 import org.triplea.mobile.app.AppSettings
 import org.triplea.mobile.app.online.OnlineSession
+import org.triplea.mobile.app.online.Social
 import org.triplea.mobile.app.OrientationMode
 import org.triplea.mobile.app.game.BattleRequest
 import org.triplea.mobile.app.game.resourceSummary
@@ -1469,6 +1470,11 @@ fun GameScreen(onQuit: () -> kotlin.Unit, onOpenForum: (GameThread) -> kotlin.Un
             ) {
                 onlineState?.let { state ->
                     OverlayChip { Text(state, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.error) }
+                }
+                // the player to move closed the app: nobody stares at the map waiting for them
+                val presence by Social.presence.collectAsState()
+                onlineInfo?.turn?.takeIf { isAway(it, me, presence) }?.let { turn ->
+                    OverlayChip { Text("${turn.username} is away", style = MaterialTheme.typography.labelLarge) }
                 }
             }
             // the phase banner shows for a moment over everything

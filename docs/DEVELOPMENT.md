@@ -418,6 +418,10 @@ the game; a human seat on a phone is played through JSON messages (`protocol/`):
   the former `Clock`-based expiry; no current server triggers it.)
   All server calls go through `OnlineApi.forUrl`, one `ServerApi` per process, because refresh tokens
   are single-use and two instances refreshing at once would log the user out.
+- **Away and computer nations** (protocol v4): a player to move who closed the app shows as "away" in the Games
+  list and as a chip in the game (`isAway`: live `Social.presence`, which the server now also sends for fellow
+  players of running games, else `TurnInfoDto.away`). Online games offer no Hard AI (the server refuses it in
+  production), and nations a map hides get the map's AI and no row in the setup, as offline.
 - **Spectators** (milestone 3b, protocol v3): the Online screen's Lobby tab lists the running games
   of others it may see (public, password or a friend's friends-only game, no seat of theirs); those
   that allow spectators (`CreateGameRequest.allowSpectators`) can be watched, a password game after
