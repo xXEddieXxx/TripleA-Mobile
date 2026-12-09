@@ -735,7 +735,7 @@ private fun InviteCodeRow(code: String) {
 
 /** The collapsed chat: the last message and the number of new ones; a tap unfolds the whole chat below it. */
 @Composable
-private fun ChatBar(channel: String, me: String, onOpenProfile: (String) -> kotlin.Unit) {
+internal fun ChatBar(channel: String, me: String, onOpenProfile: (String) -> kotlin.Unit) {
     val chats by Social.chat.collectAsState()
     val blocked by Social.blocked.collectAsState()
     val messages = chats[channel].orEmpty().filter { it.username !in blocked }

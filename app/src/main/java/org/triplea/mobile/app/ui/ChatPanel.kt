@@ -69,7 +69,6 @@ fun ChatPanel(
     me: String,
     modifier: Modifier = Modifier,
     quick: List<String> = emptyList(),
-    title: String? = null,
     onOpenProfile: ((String) -> kotlin.Unit)? = null,
 ) {
     val chats by Social.chat.collectAsState()
@@ -115,18 +114,6 @@ fun ChatPanel(
     LaunchedEffect(messages.lastOrNull()?.id) { if (messages.isNotEmpty()) listState.animateScrollToItem(messages.lastIndex) }
 
     Column(modifier) {
-        val openRules = LocalOpenRules.current
-        val rulesButton = @Composable { modifier: Modifier ->
-            TextButton(onClick = openRules, modifier = modifier.semantics { contentDescription = "chat rules" }) {
-                Text("Rules", style = MaterialTheme.typography.labelMedium)
-            }
-        }
-        if (title != null) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(title, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f).padding(start = 4.dp))
-                rulesButton(Modifier)
-            }
-        }
         if (messages.isEmpty()) {
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                 Text("No messages yet – say hi", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -158,7 +145,9 @@ fun ChatPanel(
                 quick.forEach { line -> AssistChip(onClick = { send(line) }, enabled = mutedText == null, label = { Text(line) }) }
             }
         }
-        if (title == null) rulesButton(Modifier.align(Alignment.End))
+        TextButton(onClick = LocalOpenRules.current, modifier = Modifier.align(Alignment.End).semantics { contentDescription = "chat rules" }) {
+            Text("Rules", style = MaterialTheme.typography.labelMedium)
+        }
         TextField(
             text,
             { text = it.take(MAX_CHAT_CHARS) },

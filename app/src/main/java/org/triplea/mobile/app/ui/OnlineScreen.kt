@@ -10,9 +10,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -63,8 +61,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Tab
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -506,7 +502,7 @@ private fun ColumnScope.GamesTab(
     }
 }
 
-/** Open games to join, running games to watch, and the lobby chat below. */
+/** Open games to join, running games to watch, and the folded lobby chat below. */
 @Composable
 private fun ColumnScope.LobbyTab(
     lobbyGames: List<GameInfoDto>,
@@ -524,10 +520,7 @@ private fun ColumnScope.LobbyTab(
     val upcoming = full.filter { it.allowSpectators }
     // running games the server lets me watch; version 0: no save old enough for spectators yet
     val watchable = lobbyGames.filter { it.status == "running" && it.version > 0 }
-    // the list wraps its content up to 45 % of the tab; the chat takes all the rest
-    BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) box@{
-    Column {
-    LazyColumn(Modifier.heightIn(max = this@box.maxHeight * 0.45f), verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(vertical = 4.dp)) {
+    LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(vertical = 4.dp)) {
         item(key = "hOpen") { Heading("Open games · ${joinable.size}") }
         if (joinable.isEmpty()) item(key = "none") { EmptyState(Icons.Filled.Public, "No open games right now", Modifier.padding(vertical = 0.dp)) }
         items(joinable, key = { it.id }) { game -> LobbyCard(game, me, previews[game.mapName], enabled = !busy) { onOpenSetup(game.id) } }
@@ -537,11 +530,7 @@ private fun ColumnScope.LobbyTab(
         if (watchable.isNotEmpty()) item(key = "hWatch") { Heading("Live · ${watchable.size}") }
         items(watchable, key = { "w" + it.id }) { game -> WatchCard(game, me, previews[game.mapName], enabled = !busy) { onWatch(game) } }
     }
-    Surface(Modifier.weight(1f).fillMaxWidth().padding(top = 8.dp), shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainerLow) {
-        ChatPanel("lobby", me, Modifier.fillMaxSize().padding(10.dp), title = "Lobby chat", onOpenProfile = onOpenProfile)
-    }
-    }
-    }
+    ChatBar("lobby", me, onOpenProfile)
 }
 
 @Composable
