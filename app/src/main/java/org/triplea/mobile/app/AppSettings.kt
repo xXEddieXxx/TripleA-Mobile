@@ -158,7 +158,9 @@ object AppSettings {
         private set
 
     fun update(change: (Settings) -> Settings) {
-        val next = change(_state.value)
+        // without developer options the app talks to the default server only (init ignores a stored one): store that,
+        // so turning them off clears a custom server's login now instead of sending its tokens there after a restart
+        val next = change(_state.value).let { if (it.developerOptions) it else it.copy(serverUrl = DEFAULT_SERVER_URL) }
         // the login belongs to the old server: its tokens must never go to another host
         if (next.serverUrl != _state.value.serverUrl) tokens.clear()
         _state.value = next

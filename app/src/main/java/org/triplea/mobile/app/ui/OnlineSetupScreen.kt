@@ -19,7 +19,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -141,6 +141,7 @@ private const val RELOAD_DELAY_MS = 300L
 private const val POLL_MS = 10_000L
 
 private val SEAT_PICKER_WIDTH = 148.dp
+private val SEAT_PICKER_MAX_WIDTH = 210.dp
 private val MAP_HERO_HEIGHT = 132.dp
 
 /** Who may see and join an online game: the server's visibility value and its label. */
@@ -760,7 +761,8 @@ private fun SeatPicker(seat: SeatDto, me: String, showReady: Boolean, options: L
             enabled = options.isNotEmpty(),
             shape = RoundedCornerShape(50),
             color = if (open) FREE_SEAT.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceContainerHigh,
-            modifier = Modifier.width(SEAT_PICKER_WIDTH).heightIn(min = 48.dp).padding(vertical = 4.dp)
+            // grows with the name up to a cap, so "qa_tester_a" and "qa_tester_b" stay apart; the nation keeps the rest
+            modifier = Modifier.widthIn(min = SEAT_PICKER_WIDTH, max = SEAT_PICKER_MAX_WIDTH).heightIn(min = 48.dp).padding(vertical = 4.dp)
                 .semantics { contentDescription = label + if (ready) ", ready" else "" },
         ) {
             Row(Modifier.padding(start = 6.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -783,7 +785,7 @@ private fun SeatPicker(seat: SeatDto, me: String, showReady: Boolean, options: L
                     },
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f).padding(horizontal = 6.dp),
+                    modifier = Modifier.weight(1f, fill = false).padding(horizontal = 6.dp),
                 )
                 when {
                     ready -> Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = FREE_SEAT, modifier = Modifier.size(18.dp))
