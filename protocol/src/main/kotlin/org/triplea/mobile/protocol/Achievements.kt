@@ -103,38 +103,44 @@ object Achievements {
     fun badge(id: String): Badge? = catalog.find { it.id == id }
 }
 
-/** What a locked icon needs: [wins] wins with [nation]. */
-data class Requirement(val nation: String, val wins: Int) {
-    /** "1 win with Germans", "5 wins with Germans". */
-    val text: String get() = "$wins win${if (wins == 1) "" else "s"} with $nation"
+/** What a locked icon needs: [games] ended games against other players (the profile's "played", `ProfileDto.stats`). */
+data class Requirement(val games: Int) {
+    /** "1 game against players", "5 games against players". */
+    val text: String get() = "$games game${if (games == 1) "" else "s"} against players"
 }
 
 /**
- * Which profile icons need wins: `unit:<Nation>/<unit>` of the [Achievements.NATIONS] except infantry and artillery.
+ * Which profile icons need games: `unit:<Nation>/<unit>` of the [Achievements.NATIONS] except infantry and artillery,
+ * unlocked for every nation at once by the number of games played against other players (vs-AI games do not count).
  * Flags, the neutral units (`unit:<unit>`) and `emblem:default` are free. Whether a user keeps a locked icon they already
  * use is the server's rule (`PUT /account/profile`), not this one.
  */
 object IconUnlocks {
-    // unit to the wins with its nation it needs, in the order the unlock lines list them
+    // unit to the games against players it needs, in the order the unlock lines list them
     private val TIERS = linkedMapOf(
         "armour" to 1, "fighter" to 1, "transport" to 1,
         "bomber" to 5, "destroyer" to 5, "submarine" to 5,
         "battleship" to 10, "carrier" to 10,
     )
 
+    /** The unlock entry of [unit] for all nations ([unlockedBy]): `units:<unit>`. */
+    const val ALL_NATIONS_PREFIX = "units:"
+
     /** What icon [iconId] needs; null if it is free. */
     fun requirement(iconId: String): Requirement? {
         if (!iconId.startsWith("unit:")) return null
         val nation = iconId.removePrefix("unit:").substringBefore('/', "")
-        val wins = TIERS[iconId.substringAfter('/', "")] ?: return null
-        return Requirement(nation, wins).takeIf { nation in Achievements.NATIONS }
+        val games = TIERS[iconId.substringAfter('/', "")] ?: return null
+        return Requirement(games).takeIf { nation in Achievements.NATIONS }
     }
 
-    /** Whether a user with [winsByNation] may choose [iconId]. */
-    fun isUnlocked(iconId: String, winsByNation: Map<String, Int>): Boolean =
-        requirement(iconId)?.let { (winsByNation[it.nation] ?: 0) >= it.wins } ?: true
+    /** Whether a user who played [gamesAgainstPlayers] games against other players may choose [iconId]. */
+    fun isUnlocked(iconId: String, gamesAgainstPlayers: Int): Boolean =
+        requirement(iconId)?.let { gamesAgainstPlayers >= it.games } ?: true
 
-    /** The icons that the [wins]th win with [nation] unlocks: a whole tier when [wins] is exactly its number, else none. */
-    fun unlockedBy(nation: String, wins: Int): List<String> =
-        if (nation !in Achievements.NATIONS) emptyList() else TIERS.filterValues { it == wins }.keys.map { "unit:$nation/$it" }
+    /**
+     * What the [games]th game against players unlocks: `units:<unit>` for each unit of the tier it reaches exactly
+     * (every nation's icon of that unit), else nothing.
+     */
+    fun unlockedBy(games: Int): List<String> = TIERS.filterValues { it == games }.keys.map { "$ALL_NATIONS_PREFIX$it" }
 }

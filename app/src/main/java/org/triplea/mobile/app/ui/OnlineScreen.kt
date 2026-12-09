@@ -141,6 +141,7 @@ import org.triplea.mobile.app.online.LobbyLists
 import org.triplea.mobile.app.online.OnlineApi
 import org.triplea.mobile.app.online.Social
 import org.triplea.mobile.app.online.TurnCheckWorker
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import org.triplea.mobile.online.client.ServerApi
 import org.triplea.mobile.online.client.ServerException
 import org.triplea.mobile.protocol.ActivePlayersDto
@@ -199,6 +200,8 @@ fun OnlineScreen(
     // null: a server without /players/active (404) or not loaded yet
     var active by remember { mutableStateOf<ActivePlayersDto?>(null) }
     var showActive by remember { mutableStateOf(false) }
+    // the pull-to-refresh spinner, until the lists are reloaded
+    var refreshing by remember { mutableStateOf(false) }
     // here, not in the tab: switching tabs keeps the lobby's filters
     var lobbyFilter by remember { mutableStateOf(LobbyFilter()) }
     // a locked password game whose Watch asks for the password
@@ -384,15 +387,12 @@ fun OnlineScreen(
                                 UserIcon(me, myIcon, 32.dp, Modifier.semantics { contentDescription = "menu of $me" })
                             }
                             DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
-                                // a pending rename leaves only Log out
+                                // a pending rename leaves only Log out; refreshing is a swipe down on the lists
                                 if (!mustRename) {
-                                    DropdownMenuItem(text = { Text("Refresh") }, enabled = !busy, onClick = { showMenu = false; reload() })
                                     DropdownMenuItem(text = { Text("Profile") }, onClick = { showMenu = false; onOpenProfile(me) })
                                     DropdownMenuItem(text = { Text("Top players") }, onClick = { showMenu = false; onOpenLeaderboard() })
                                     DropdownMenuItem(text = { Text("Account") }, onClick = { showMenu = false; onOpenAccount(null) })
                                     DropdownMenuItem(text = { Text("Privacy policy") }, onClick = { showMenu = false; onOpenPrivacy() })
-                                    // online play is debug-only, so is this test trigger of the turn notification
-                                    DropdownMenuItem(text = { Text("Check turns now") }, onClick = { showMenu = false; TurnCheckWorker.checkNow(context) })
                                     HorizontalDivider()
                                 }
                                 DropdownMenuItem(text = { Text("Log out") }, enabled = !busy, onClick = {
@@ -444,6 +444,18 @@ fun OnlineScreen(
                 OnlineTab(tab == 1, "Lobby", 0, "") { tab = 1 }
                 OnlineTab(tab == 2, "Friends", friendNews, "new") { tab = 2 }
             }
+            // a swipe down reloads the lists and checks the turns at once, as in most apps
+            PullToRefreshBox(
+                isRefreshing = refreshing,
+                onRefresh = {
+                    refreshing = true
+                    reload()
+                    TurnCheckWorker.checkNow(context)
+                    scope.launch { loadJob?.join(); refreshing = false }
+                },
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+            ) {
+            Column(Modifier.fillMaxSize()) {
             when (tab) {
                 0 -> GamesTab(games, me, previews, busy, onNew = { onOpenSetup(null) }, onJoinByCode = { showJoinByCode = true }) { game ->
                     if (game.status == "lobby") onOpenSetup(game.id) else open(game.id, known = game)
@@ -456,6 +468,8 @@ fun OnlineScreen(
                     if (it.visibility == "password" && it.id !in unlockedGames) watchLocked = it else open(it.id, spectate = true, known = it)
                 }
                 else -> FriendsTab(friends, enabled = !busy, change = ::change, onOpenChat = onOpenChat, onOpenProfile = onOpenProfile)
+            }
+            }
             }
         }
     }
@@ -699,8 +713,9 @@ private fun ColumnScope.LobbyTab(
     onJoin: (GameInfoDto) -> kotlin.Unit,
     onWatch: (GameInfoDto) -> kotlin.Unit,
 ) {
-    // my own games are in the Games tab
-    val shown = lobbyGames.filter { game -> game.seats.none { it.username == me } && filter.matches(game) }
+    // my own lobby games show here too (others look for them here); my running games only in the Games tab
+    fun mine(game: GameInfoDto) = game.seats.any { it.username == me }
+    val shown = lobbyGames.filter { game -> (game.status == "lobby" || !mine(game)) && filter.matches(game) }
     val (waiting, running) = shown.partition { it.status == "lobby" }
     val (open, full) = waiting.partition { game -> game.seats.any { it.kind == "OPEN" } }
     Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -720,9 +735,13 @@ private fun ColumnScope.LobbyTab(
         }
         if (open.isNotEmpty()) item(key = "hOpen") { Heading("Open games · ${open.size}") }
         // Join takes a free seat at once; a tap on the card only looks at the game
-        items(open, key = { it.id }) { game -> LobbyCard(game, me, previews[game.mapName], "Join", enabled = !busy, onAction = { onJoin(game) }) { onOpenSetup(game.id) } }
+        items(open, key = { it.id }) { game ->
+            // in my own game I hold a seat already: Open, not Join
+            if (mine(game)) LobbyCard(game, me, previews[game.mapName], "Open", enabled = !busy) { onOpenSetup(game.id) }
+            else LobbyCard(game, me, previews[game.mapName], "Join", enabled = !busy, onAction = { onJoin(game) }) { onOpenSetup(game.id) }
+        }
         if (full.isNotEmpty()) item(key = "hFull") { Heading("Full · waiting for ready · ${full.size}") }
-        items(full, key = { it.id }) { game -> LobbyCard(game, me, previews[game.mapName], "View", enabled = !busy) { onOpenSetup(game.id) } }
+        items(full, key = { it.id }) { game -> LobbyCard(game, me, previews[game.mapName], if (mine(game)) "Open" else "View", enabled = !busy) { onOpenSetup(game.id) } }
         if (running.isNotEmpty()) item(key = "hWatch") { Heading("Running · ${running.size}") }
         items(running, key = { "w" + it.id }) { game -> WatchCard(game, previews[game.mapName], enabled = !busy) { onWatch(game) } }
     }
@@ -916,14 +935,15 @@ private fun GameRow(
     status: String,
     statusColor: Color = Color.Unspecified,
     statusIcon: ImageVector? = null,
-    // lobby cards: whose game it is, so two games of one map can be told apart
-    byCreator: Boolean = false,
+    // lobby cards: who is in (the creator first), so a game and its players are seen at once
+    showPlayers: Boolean = false,
     action: @Composable () -> kotlin.Unit = {},
 ) {
     Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
         MapThumb(preview, 52.dp)
         Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-            Text(game.gameName, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            // the creator's name for the game, else the scenario's
+            Text(game.title ?: game.gameName, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             // the colour of "Won" and "Lost" is chosen from the plain status in GameCard
             val line = if (game.rated && status.isNotEmpty()) "Rated · $status" else status
             if (line.isNotEmpty()) {
@@ -932,8 +952,10 @@ private fun GameRow(
                     Text(line, style = MaterialTheme.typography.bodyMedium, color = statusColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
+            val players = (listOf(game.creator) + game.seats.mapNotNull { it.username }).filter { it.isNotEmpty() }.distinct()
             val details = listOfNotNull(
-                game.creator.takeIf { byCreator && it.isNotEmpty() }?.let { "by $it" },
+                players.takeIf { showPlayers && it.isNotEmpty() }?.joinToString(", "),
+                game.gameName.takeIf { game.title != null },
                 mapTitle(game.mapName).takeUnless { it.equals(game.gameName, ignoreCase = true) },
                 game.round.takeIf { it > 0 }?.let { "Round $it" },
             ).joinToString(" · ")
@@ -1005,7 +1027,7 @@ private fun LobbyCard(
     onOpen: () -> kotlin.Unit,
 ) {
     Card(Modifier.fillMaxWidth().then(if (enabled) Modifier.clickable(onClick = onOpen) else Modifier)) {
-        GameRow(game, preview, gameStatus(game, me), statusIcon = lockOf(game), byCreator = true) {
+        GameRow(game, preview, gameStatus(game, me), statusIcon = lockOf(game), showPlayers = true) {
             Button(onClick = onAction ?: onOpen, enabled = enabled) { Text(action) }
         }
     }
@@ -1026,7 +1048,7 @@ private fun WatchCard(game: GameInfoDto, preview: Path?, enabled: Boolean, onWat
         game.timeControl?.let(::paceLabel),
     ).joinToString(" · ")
     Card(Modifier.fillMaxWidth().alpha(if (game.allowSpectators) 1f else 0.6f)) {
-        GameRow(game, preview, status, statusIcon = lockOf(game), byCreator = true) {
+        GameRow(game, preview, status, statusIcon = lockOf(game), showPlayers = true) {
             if (game.allowSpectators) OutlinedButton(onClick = onWatch, enabled = enabled && watchable) { Text("Watch") }
         }
     }

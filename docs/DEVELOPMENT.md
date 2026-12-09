@@ -545,7 +545,9 @@ the game; a human seat on a phone is played through JSON messages (`protocol/`):
   - **Games:** the player's games and "New online game". A running game opens on tap ("Your
     turn"), a finished one shows its winners, an aborted one its reason (`GameInfoDto.error`). A
     lobby game (every new game starts in status `lobby`) opens the setup screen.
-  - **Lobby:** others' games, each with "by <creator>", in sections Open games ("Join" takes the first free
+  - **Lobby:** games with their name (`GameInfoDto.title`, set by the creator with the setup's "Name the game"
+    chip; else the scenario) and their players, creator first; my own lobby games too ("Open"), my running
+    ones only in Games. A swipe down reloads the lists and checks the turns (`PullToRefreshBox`). Sections: Open games ("Join" takes the first free
     seat at once and opens the setup; a tap on the card only opens it), Full · waiting for ready ("View") and
     Running ("Watch"; greyed out with "No spectators" when the game allows none), picked by one row on top:
     the search (game, map and creator) and a Filter button with the number of active filters, whose sheet holds
@@ -701,18 +703,19 @@ the game; a human seat on a phone is played through JSON messages (`protocol/`):
     menu, friend cards, the setup seat picker and the chat long-press dialog.
   - **Achievements and unlockable icons:** the catalog (`Achievements.catalog`: 10 general badges and three per scenario of `Achievements.SCENARIOS`, 70 in all) and the icon
     tiers (`IconUnlocks`) live in `protocol/…/Achievements.kt`, shared by app and server. Tiers: the
-    `unit:<Nation>/<unit>` icons of the 8 nations unlock by wins with that nation (armour, fighter,
-    transport 1 win; bomber, destroyer, submarine 5; battleship, carrier 10); infantry, artillery,
+    `unit:<Nation>/<unit>` icons of the 8 nations unlock for all nations at once by games played against
+    other players, the profile's `stats.played` (armour, fighter, transport 1 game; bomber, destroyer,
+    submarine 5; battleship, carrier 10; vs-AI games do not count); infantry, artillery,
     flags, neutral units and the emblem are free. The server awards badges at every finish and on the
     own profile load (catch-up; migration V19 caught up every existing player once); badges are permanent. Map badges (`map_win:<key>`, `map_wins10:<key>`, `map_master:<key>`) exist for 20 fixed scenarios, matched by the game XML's name normalised like the engine's `normalizeName` (`Scenario.key`); a win is a won, non-resigned seat (vs AI counts), counted once per game; Map Master needs a win with every nation of the scenario's fixed catalog list (`Scenario.nations`: the XML's non-optional players without `GameSetup`/`MinorClans`; a map author changing the nations means updating the list). `ProfileDto.maps` carries per played scenario the wins and the catalog nations won with. Migration V20 deleted the former Nation Master badges and caught up map badges without a game. Icons are not stored: they are derived from
-    `ProfileDto.winsByNation`, and `PUT /account/profile` refuses a locked icon other than the current
+    `ProfileDto.stats.played`, and `PUT /account/profile` refuses a locked icon other than the current
     one (grandfathering: an icon the user already has stays theirs). App: an "Achievements (n / 10)"
     section after the stats (`AchievementsSection`; a tap shows the date or the requirement in a
     snackbar), then a collapsed "Maps · n / 60" row (`MapsSection`): expanded, one card per scenario (preview, wins, the three badge tiles, the catalog nations' flags in colour when won with; a nation without an engine flag shows its name), played ones first, unplayed ones greyed "Not played yet" with all flags greyed. In the icon editor, locked icons are greyed with a lock mark, a tap shows "Locked: …", and a
     hint per nation names the next tier. The editor fails open: against an older server without
     `winsByNation` (null) nothing is marked locked. The result dialog shows "Achievement unlocked: …"
-    and "New icon: …" lines from `GameInfoDto.unlocks` for that single game only; ids the app does not
-    know are skipped.
+    and "New icon: …" lines from `GameInfoDto.unlocks` for that single game only (`units:<unit>` reads
+    "New icon: armour of every nation"); ids the app does not know are skipped.
   - **Replay:** `GET /games/{id}/replay` returns a finished or aborted game's final save to participants
     and to whoever the game's visibility would have let see it. "Replay" on a profile's recent game opens
     a read-only `ReplaySession` in the history view. A daily job deletes final saves 365 days after the

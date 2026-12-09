@@ -31,8 +31,11 @@ class LobbyFilterTest {
         // the map name is searched with spaces for its underscores, any case
         assertEquals(listOf("open", "full", "running", "old"), shown(LobbyFilter(query = " war ii ")))
         assertEquals(emptyList<String>(), shown(LobbyFilter(query = "napoleon")))
-        // the creator is searched too
-        assertEquals(listOf("full"), shown(LobbyFilter(query = "BOB")))
+        // the creator and the players are searched too ("alice" sits in every game), and the game's name
+        // bob created "full" and sits in "full" and "running"
+        assertEquals(listOf("full", "running"), shown(LobbyFilter(query = "BOB")))
+        assertEquals(listOf("open", "full", "running", "old"), shown(LobbyFilter(query = "alice")))
+        assertEquals(listOf("titled"), listOf(game("titled", "lobby", openSeat = true).copy(title = "Beginners welcome")).filter(LobbyFilter(query = "beginners")::matches).map { it.id })
         assertEquals(0, LobbyFilter(query = "x").active)
         assertEquals(2, LobbyFilter(open = false, pace = "live").active)
     }

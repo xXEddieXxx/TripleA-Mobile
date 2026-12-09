@@ -31,6 +31,7 @@ import org.triplea.mobile.app.game.GameSession
 import org.triplea.mobile.app.online.OnlineSession
 import org.triplea.mobile.app.render.ImageCache
 import org.triplea.mobile.protocol.Achievements
+import org.triplea.mobile.protocol.IconUnlocks
 
 /** One nation's line: who played it (null when unknown), how it ended ("" without winners) and their rating change (rated games). */
 private class ResultRow(val nation: String, val player: String?, val outcome: String, val change: Int? = null)
@@ -40,6 +41,7 @@ private class ResultContent(val rows: List<ResultRow>?, val unlocks: List<String
 
 /** "Achievement unlocked: First Victory" for a badge id, "New icon: Germans armour" for an icon id, null for an id from a newer server. */
 private fun unlockLine(id: String): String? = when {
+    id.startsWith(IconUnlocks.ALL_NATIONS_PREFIX) -> "New icon: ${id.removePrefix(IconUnlocks.ALL_NATIONS_PREFIX)} of every nation"
     id.startsWith("unit:") || id.startsWith("flag:") -> "New icon: ${iconLabel(id)}"
     SHOW_ACHIEVEMENTS -> Achievements.badge(id)?.let { "Achievement unlocked: ${it.name}" }
     else -> null

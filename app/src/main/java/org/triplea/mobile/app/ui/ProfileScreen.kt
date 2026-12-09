@@ -130,9 +130,9 @@ private fun iconGroup(id: String) = when {
 /** How TalkBack reads icon [id]: "Germans armour", "flag Germans". */
 internal fun iconLabel(id: String) = id.substringAfter(':').replace('/', ' ').let { if (id.startsWith("flag:")) "flag $it" else it }
 
-/** The next locked tier of one nation's icons [ids], e.g. "Armour, fighter, transport: 1 win with Germans"; null when none is locked. */
-private fun lockHint(ids: List<String>, winsByNation: Map<String, Int>): String? {
-    val next = ids.mapNotNull(IconUnlocks::requirement).filter { (winsByNation[it.nation] ?: 0) < it.wins }.minByOrNull { it.wins } ?: return null
+/** The next locked tier of one nation's icons [ids], e.g. "Armour, fighter, transport: 1 game against players"; null when none is locked. */
+private fun lockHint(ids: List<String>, games: Int): String? {
+    val next = ids.mapNotNull(IconUnlocks::requirement).filter { games < it.games }.minByOrNull { it.games } ?: return null
     val units = ids.filter { IconUnlocks.requirement(it) == next }.joinToString(", ") { it.substringAfter('/') }
     return units.replaceFirstChar { it.uppercase() } + ": " + next.text
 }
@@ -227,8 +227,9 @@ fun ProfileScreen(username: String, onBack: () -> kotlin.Unit, onOpenGame: () ->
                     }
                 }
             }
-            // null: an older server sends no counts, so nothing is locked here (the server still enforces)
-            val wins = shown.winsByNation
+            // the games against players unlock the icons; null: an older server sends no counts (winsByNation), so nothing
+            // is locked here (the server still enforces)
+            val games = shown.winsByNation?.let { shown.stats.played }
             if (own && editing) {
                 OutlinedTextField(
                     status,
@@ -244,14 +245,14 @@ fun ProfileScreen(username: String, onBack: () -> kotlin.Unit, onOpenGame: () ->
                         if (group != "Flags" && group != "Units" && group.isNotEmpty()) NationFlag(AppServices.engineImages, group, 20.dp, Modifier.padding(top = 10.dp))
                         Heading(group.ifEmpty { "Icon" })
                     }
-                    wins?.let { lockHint(ids, it) }?.let {
+                    games?.let { lockHint(ids, it) }?.let {
                         Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         ids.forEach { id ->
                             val selected = id == icon
                             // the icon the user already has stays theirs (the server keeps it too); a tap on a locked one says what it needs
-                            val locked = IconUnlocks.requirement(id)?.takeUnless { id == shown.icon || wins == null || IconUnlocks.isUnlocked(id, wins) }
+                            val locked = IconUnlocks.requirement(id)?.takeUnless { id == shown.icon || games == null || IconUnlocks.isUnlocked(id, games) }
                             Box(
                                 Modifier
                                     .border(2.dp, if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface, RoundedCornerShape(8.dp))

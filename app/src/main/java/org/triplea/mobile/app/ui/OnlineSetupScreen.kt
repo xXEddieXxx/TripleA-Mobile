@@ -47,6 +47,8 @@ import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Leaderboard
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.PlayArrow
@@ -479,6 +481,13 @@ fun OnlineSetupScreen(
                 !lobby -> StatusPill(current.status.replaceFirstChar { it.uppercase() }, null, Modifier.padding(vertical = 6.dp))
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.Center, modifier = Modifier.padding(top = 4.dp)) {
+                // the name others see in the lobby; joiners see it read-only, and only when there is one
+                var naming by remember { mutableStateOf(false) }
+                if (editable || current.title != null) OptionChip(current.title ?: "Name the game", Icons.Filled.Edit, editable) { naming = true }
+                if (naming) GameTitleDialog(current.title, onDismiss = { naming = false }) { title ->
+                    naming = false
+                    patch(current, UpdateGameRequest(title = title))
+                }
                 var visibilityMenu by remember { mutableStateOf(false) }
                 Box {
                     OptionChip(visibilityLabel(current), visibilityIcon(current.visibility), editable) { visibilityMenu = true }
@@ -635,6 +644,36 @@ fun OnlineSetupScreen(
     inviteFor?.let { nation -> InviteDialog(nation, onDismiss = { inviteFor = null }) { friend -> inviteFor = null; setSeat(shown, nation, "HUMAN", friend) } }
     if (showMore) MoreDialog(shown, editable = shown.creator == me && shown.status == "lobby", onDismiss = { showMore = false }) { showMore = false; patch(shown, it) }
 }
+
+/** The creator names the game (or removes its name with "Remove"). */
+@Composable
+private fun GameTitleDialog(current: String?, onDismiss: () -> kotlin.Unit, onSave: (String) -> kotlin.Unit) {
+    var text by remember { mutableStateOf(current.orEmpty()) }
+    val length = text.trim().codePointCount(0, text.trim().length)
+    AppDialog(
+        title = "Name the game",
+        subtitle = "Shown in the lobby, ${GAME_TITLE_LENGTH.first} to ${GAME_TITLE_LENGTH.last} characters",
+        onDismiss = onDismiss,
+        buttons = {
+            // "" removes the name: the lobby shows the scenario's again
+            if (current != null) TextButton(onClick = { onSave("") }) { Text("Remove") }
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+            Button(enabled = length in GAME_TITLE_LENGTH, onClick = { onSave(text.trim()) }) { Text("Save") }
+        },
+    ) {
+        OutlinedTextField(
+            text,
+            { if (it.codePointCount(0, it.length) <= GAME_TITLE_LENGTH.last) text = it.replace('\n', ' ') },
+            placeholder = { Text("e.g. Beginners welcome") },
+            singleLine = true,
+            supportingText = { Text("$length/${GAME_TITLE_LENGTH.last}") },
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+        )
+    }
+}
+
+/** The name lengths the server accepts for a game. */
+private val GAME_TITLE_LENGTH = 3..40
 
 @Composable
 private fun OptionChip(label: String, icon: ImageVector, enabled: Boolean, onClick: () -> kotlin.Unit) {

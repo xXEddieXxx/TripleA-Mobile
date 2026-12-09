@@ -95,6 +95,8 @@ data class CreateGameRequest(
     val autoCasualties: Boolean = true,
     /** v4: the password of a password game (4 to 64 characters); ignored for the other visibilities. */
     val password: String? = null,
+    /** v4: the name the creator gives the game in the lobby (3 to 40 characters, trimmed); null shows [gameName]. */
+    val title: String? = null,
 )
 
 /** POST /games/{id}/unlock (v4): [password] of a password game; right, the caller may join and watch it from now on (else 403). */
@@ -198,6 +200,8 @@ data class GameInfoDto(
     val options: Map<String, String> = emptyMap(),
     /** See [CreateGameRequest.autoCasualties]. */
     val autoCasualties: Boolean = true,
+    /** v4: the creator's name for the game ([CreateGameRequest.title]); null: none, show [gameName]. */
+    val title: String? = null,
 )
 
 /**
@@ -228,6 +232,8 @@ data class UpdateGameRequest(
     val autoCasualties: Boolean? = null,
     /** v4: a new password; needed when [visibility] becomes password, null keeps the current one. */
     val password: String? = null,
+    /** v4: a new name for the lobby ([CreateGameRequest.title]); null keeps it, "" removes it. */
+    val title: String? = null,
 )
 
 /**

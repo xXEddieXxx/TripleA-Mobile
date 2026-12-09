@@ -4,7 +4,7 @@ import org.triplea.mobile.protocol.GameInfoDto
 
 /**
  * What the lobby list shows: games with a free seat ([open]), full ones waiting to start ([full]), [running] ones,
- * those whose game or map name or creator contains [query], of pace [pace] (a time control type; null: any), and
+ * those whose name, scenario, map, creator or a player contains [query], of pace [pace] (a time control type; null: any), and
  * with [hidePassword] no password games.
  */
 data class LobbyFilter(
@@ -27,7 +27,7 @@ data class LobbyFilter(
         }
         val text = query.trim()
         return kind &&
-            (text.isEmpty() || listOf(game.gameName, game.mapName.replace('_', ' '), game.creator).any { it.contains(text, ignoreCase = true) }) &&
+            (text.isEmpty() || (listOfNotNull(game.title, game.gameName, game.mapName.replace('_', ' '), game.creator) + game.seats.mapNotNull { it.username }).any { it.contains(text, ignoreCase = true) }) &&
             (pace == null || game.timeControl?.type?.let { OLD_PACES[it] ?: it } == pace) &&
             !(hidePassword && game.visibility == "password")
     }

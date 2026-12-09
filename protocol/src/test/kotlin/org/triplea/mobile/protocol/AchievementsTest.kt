@@ -7,27 +7,27 @@ import org.junit.jupiter.api.Test
 
 class AchievementsTest {
     @Test
-    fun unitIconsOfTheEightNationsUnlockInThreeTiers() {
+    fun unitIconsOfAllNationsUnlockInThreeTiersOfGamesAgainstPlayers() {
         assertThat(IconUnlocks.requirement("unit:Germans/infantry")).isNull()
         assertThat(IconUnlocks.requirement("unit:Germans/artillery")).isNull()
-        assertThat(IconUnlocks.requirement("unit:Germans/armour")).isEqualTo(Requirement("Germans", 1))
-        assertThat(IconUnlocks.requirement("unit:Japanese/submarine")).isEqualTo(Requirement("Japanese", 5))
-        assertThat(IconUnlocks.requirement("unit:Russians/carrier")).isEqualTo(Requirement("Russians", 10))
-        assertThat(IconUnlocks.requirement("unit:Germans/armour")!!.text).isEqualTo("1 win with Germans")
-        assertThat(IconUnlocks.requirement("unit:Russians/carrier")!!.text).isEqualTo("10 wins with Russians")
+        assertThat(IconUnlocks.requirement("unit:Germans/armour")).isEqualTo(Requirement(1))
+        assertThat(IconUnlocks.requirement("unit:Japanese/submarine")).isEqualTo(Requirement(5))
+        assertThat(IconUnlocks.requirement("unit:Russians/carrier")).isEqualTo(Requirement(10))
+        assertThat(IconUnlocks.requirement("unit:Germans/armour")!!.text).isEqualTo("1 game against players")
+        assertThat(IconUnlocks.requirement("unit:Russians/carrier")!!.text).isEqualTo("10 games against players")
         // flags, the neutral units, the emblem and anything unknown stay free
         for (free in listOf("emblem:default", "flag:Germans", "unit:armour", "unit:battleship", "unit:Dutch/armour", "unit:Germans", "unit:Germans/", "bogus")) {
             assertThat(IconUnlocks.requirement(free)).describedAs(free).isNull()
-            assertThat(IconUnlocks.isUnlocked(free, emptyMap())).describedAs(free).isTrue()
+            assertThat(IconUnlocks.isUnlocked(free, 0)).describedAs(free).isTrue()
         }
-        assertThat(IconUnlocks.isUnlocked("unit:Germans/bomber", mapOf("Germans" to 4))).isFalse()
-        assertThat(IconUnlocks.isUnlocked("unit:Germans/bomber", mapOf("Germans" to 5))).isTrue()
-        assertThat(IconUnlocks.isUnlocked("unit:Germans/bomber", mapOf("Italians" to 50))).isFalse()
-        // a tier is reached by exactly its win, never again by a later one
-        assertThat(IconUnlocks.unlockedBy("Germans", 1)).containsExactly("unit:Germans/armour", "unit:Germans/fighter", "unit:Germans/transport")
-        assertThat(IconUnlocks.unlockedBy("Germans", 5)).containsExactly("unit:Germans/bomber", "unit:Germans/destroyer", "unit:Germans/submarine")
-        assertThat(IconUnlocks.unlockedBy("Germans", 2)).isEmpty()
-        assertThat(IconUnlocks.unlockedBy("Dutch", 1)).isEmpty()
+        // the games count for every nation alike
+        assertThat(IconUnlocks.isUnlocked("unit:Germans/bomber", 4)).isFalse()
+        assertThat(IconUnlocks.isUnlocked("unit:Germans/bomber", 5)).isTrue()
+        assertThat(IconUnlocks.isUnlocked("unit:Italians/bomber", 5)).isTrue()
+        // a tier is reached by exactly its game, never again by a later one
+        assertThat(IconUnlocks.unlockedBy(1)).containsExactly("units:armour", "units:fighter", "units:transport")
+        assertThat(IconUnlocks.unlockedBy(5)).containsExactly("units:bomber", "units:destroyer", "units:submarine")
+        assertThat(IconUnlocks.unlockedBy(2)).isEmpty()
     }
 
     @Test
@@ -38,7 +38,7 @@ class AchievementsTest {
         val locked = icons.filter { IconUnlocks.requirement(it) != null }
         assertThat(locked).hasSize(8 * 8).allMatch { it in nationUnits }
         assertThat(nationUnits - locked.toSet()).hasSize(8 * 2).allMatch { it.endsWith("/infantry") || it.endsWith("/artillery") }
-        assertThat(locked.map { IconUnlocks.requirement(it)!!.nation }.toSet()).isEqualTo(Achievements.NATIONS.toSet())
+        assertThat(locked.map { it.removePrefix("unit:").substringBefore('/') }.toSet()).isEqualTo(Achievements.NATIONS.toSet())
     }
 
     @Test
