@@ -414,7 +414,7 @@ fun OnlineScreen(
                 OnlineTab(tab == 2, "Friends", friendNews, "new") { tab = 2 }
             }
             when (tab) {
-                0 -> GamesTab(games, me, previews, busy, onNew = { onOpenSetup(null) }) { game ->
+                0 -> GamesTab(games, me, previews, busy, onNew = { onOpenSetup(null) }, onJoinByCode = { showJoinByCode = true }) { game ->
                     if (game.status == "lobby") onOpenSetup(game.id) else open(game.id, known = game)
                 }
                 1 -> LobbyTab(
@@ -497,6 +497,7 @@ private fun ColumnScope.GamesTab(
     previews: Map<String, Path?>,
     busy: Boolean,
     onNew: () -> kotlin.Unit,
+    onJoinByCode: () -> kotlin.Unit,
     onOpen: (GameInfoDto) -> kotlin.Unit,
 ) {
     var showFinished by rememberSaveable { mutableStateOf(false) }
@@ -561,14 +562,8 @@ private fun ColumnScope.GamesTab(
             folded("Finished", done, showFinished) { showFinished = !showFinished }
             folded("Archive", inArchive, showArchived) { showArchived = !showArchived }
         }
-        if (games.isNotEmpty()) {
-            ExtendedFloatingActionButton(
-                onClick = onNew,
-                icon = { Icon(Icons.Filled.Add, contentDescription = null) },
-                text = { Text("New game") },
-                modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp),
-            )
-        }
+        // the empty state has its own "New game" button
+        if (games.isNotEmpty()) PlusMenu(busy, onNew, onJoinByCode, Modifier.align(Alignment.BottomEnd))
     }
 }
 
@@ -654,27 +649,32 @@ private fun ColumnScope.LobbyTab(
         if (running.isNotEmpty()) item(key = "hWatch") { Heading("Running · ${running.size}") }
         items(running, key = { "w" + it.id }) { game -> WatchCard(game, previews[game.mapName], enabled = !busy) { onWatch(game) } }
     }
-    // everything to get into a game of one's own: a new one, or one by its invite code
-    var plusMenu by remember { mutableStateOf(false) }
-    Box(Modifier.align(Alignment.BottomEnd).padding(8.dp)) {
-        SmallFloatingActionButton(onClick = { plusMenu = true }) { Icon(Icons.Filled.Add, contentDescription = "new game or join with code") }
-        DropdownMenu(expanded = plusMenu, onDismissRequest = { plusMenu = false }) {
+    PlusMenu(busy, onNew, onJoinByCode, Modifier.align(Alignment.BottomEnd))
+    }
+    ChatBar("lobby", me, onOpenProfile)
+}
+
+/** The small + of the Games and Lobby tabs: everything to get into a game of one's own, a new one or one by its invite code. */
+@Composable
+private fun PlusMenu(busy: Boolean, onNew: () -> kotlin.Unit, onJoinByCode: () -> kotlin.Unit, modifier: Modifier = Modifier) {
+    var open by remember { mutableStateOf(false) }
+    Box(modifier.padding(8.dp)) {
+        SmallFloatingActionButton(onClick = { open = true }) { Icon(Icons.Filled.Add, contentDescription = "new game or join with code") }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             DropdownMenuItem(
                 text = { Text("New game") },
                 leadingIcon = { Icon(Icons.Filled.Add, contentDescription = null) },
                 enabled = !busy,
-                onClick = { plusMenu = false; onNew() },
+                onClick = { open = false; onNew() },
             )
             DropdownMenuItem(
                 text = { Text("Join with code") },
                 leadingIcon = { Icon(Icons.Filled.Key, contentDescription = null) },
                 enabled = !busy,
-                onClick = { plusMenu = false; onJoinByCode() },
+                onClick = { open = false; onJoinByCode() },
             )
         }
     }
-    }
-    ChatBar("lobby", me, onOpenProfile)
 }
 
 @Composable

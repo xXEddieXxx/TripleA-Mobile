@@ -78,7 +78,6 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.automirrored.filled.Chat
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material.icons.filled.AddLocationAlt
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Clear
@@ -189,6 +188,8 @@ import org.triplea.mobile.MobileEngine
 import org.triplea.mobile.app.AppSettings
 import org.triplea.mobile.app.online.OnlineSession
 import org.triplea.mobile.app.online.Social
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import org.triplea.mobile.app.OrientationMode
 import org.triplea.mobile.app.game.BattleRequest
 import org.triplea.mobile.app.game.resourceSummary
@@ -1484,11 +1485,21 @@ fun GameScreen(onQuit: () -> kotlin.Unit, onOpenForum: (GameThread) -> kotlin.Un
                 exit = fadeOut() + slideOutVertically(targetOffsetY = { -it / 2 }),
                 modifier = Modifier.align(Alignment.TopCenter).padding(top = edgeTop + if (landscape) 52.dp else 8.dp, start = edgeStart, end = edgeEnd),
             ) {
-                banner?.let { PhaseBannerCard(it, images, playerColor) }
+                banner?.let { shown ->
+                    // isHumanTurn means this device's player: online another human's turn is no AI turn either; read
+                    // here, not when the banner is made, as the game's info may arrive while it shows
+                    val otherHuman = gameInfo?.seats?.any { it.nation == shown.player && it.kind == "HUMAN" } == true
+                    PhaseBannerCard(if (otherHuman) PhaseBanner(shown.player, shown.step, shown.round, true) else shown, images, playerColor)
+                }
             }
 
             // bottom: move confirmation, phase actions (right) and the territory status line
             Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(start = edgeStart, end = edgeEnd, bottom = edgeBottom)) {
+                // what is left to place, as the desktop's place panel lists it (read again after every placement)
+                (pending as? PlaceRequest)?.let { place ->
+                    val toPlace = remember(place, madeMoves) { MoveHelper.unitsToPlace(session, place.player) }
+                    if (toPlace.isNotEmpty()) PlaceQueue(toPlace, images, Modifier.align(Alignment.CenterHorizontally).padding(bottom = 6.dp))
+                }
                 aiMove?.let { move ->
                     // what the AI just moved: flag, units, from -> to
                     val flag = remember(move.player, images) {
@@ -1703,14 +1714,29 @@ fun GameScreen(onQuit: () -> kotlin.Unit, onOpenForum: (GameThread) -> kotlin.Un
     // full screen pages over the game; plain composables, not dialog windows, so they survive
     // orientation, text size and layout changes made inside them
     if (showChat && chatChannel != null) {
-        ModalBottomSheet(onDismissRequest = { showChat = false }) {
-            ChatPanel(
-                channel = chatChannel,
-                me = me,
-                // the game runs fullscreen, so no bar insets reach the sheet: a fixed margin clears the gesture handle
-                modifier = Modifier.fillMaxWidth().imePadding().height(400.dp).padding(start = 16.dp, end = 16.dp, bottom = 32.dp),
-                quick = listOf("Good luck", "Well played", "Thanks", "One moment"),
-            )
+        BackHandler { showChat = false }
+        // a panel in the game's own window, not a sheet: a sheet's window got no keyboard insets in the fullscreen
+        // game, so its text field sat behind the keyboard; here imePadding lifts it above the keyboard
+        Box(
+            Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.32f))
+                .clickable(interactionSource = null, indication = null, onClickLabel = "close chat") { showChat = false }
+                .imePadding(),
+        ) {
+            Surface(
+                shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                // takes its own taps: only one on the dimmed game around it closes the chat
+                modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().heightIn(max = 400.dp).fillMaxHeight()
+                    .clickable(interactionSource = null, indication = null) {},
+            ) {
+                ChatPanel(
+                    channel = chatChannel,
+                    me = me,
+                    // the game hides the system bars: a fixed bottom margin keeps the field clear of the gesture area
+                    modifier = Modifier.fillMaxSize().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 24.dp),
+                    quick = listOf("Good luck", "Well played", "Thanks", "One moment"),
+                )
+            }
         }
     }
     if (showPlayers && gameInfo != null) PlayersSheet(gameInfo, status.playerName, images) { showPlayers = false }
@@ -2017,6 +2043,25 @@ private fun findActivity(context: Context): Activity? {
 
 /** What the phase banner announces. */
 class PhaseBanner(val player: String, val step: String, val round: Int, val human: Boolean)
+
+/** The units still to place, by type with their count, and how to place them. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PlaceQueue(units: List<Unit>, images: ImageCache, modifier: Modifier = Modifier) {
+    OverlayChip(modifier.widthIn(max = 420.dp)) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            FlowRow(verticalArrangement = Arrangement.Center) {
+                units.groupBy { it.type to it.owner }.forEach { (key, group) ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        UnitIcon(images, key.first, key.second, size = 26)
+                        Text("×${group.size} ", style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+            }
+            Text("Tap a territory with a factory to place", style = MaterialTheme.typography.labelSmall)
+        }
+    }
+}
 
 /**
  * The phase announcement: the nation's flag and color, the phase in large type, nation and round
