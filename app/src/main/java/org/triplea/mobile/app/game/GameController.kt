@@ -114,8 +114,11 @@ data class BattleState(
     val diceStep: String = "",
     /** Who rolled the last dice: the attacker's or the defender's name. */
     val lastDiceSide: String = "",
-    /** The last dice grouped by the strength they were rolled at: (value, hit) pairs. */
-    val lastDiceByStrength: Map<Int, List<Pair<Int, Boolean>>> = emptyMap(),
+    /**
+     * Each side's dice of the current round (by attacker or defender name), grouped by the strength they were rolled at:
+     * (value, hit) pairs. Both stay until the next round, so the attacker's dice are still seen after the defender rolls.
+     */
+    val diceThisRound: Map<String, Map<Int, List<Pair<Int, Boolean>>>> = emptyMap(),
     /** Battle round, counted from the first step of the step list. */
     val round: Int = 1,
     val lastCasualties: List<Unit> = emptyList(),
@@ -990,8 +993,9 @@ object GameController : HumanPlayerUiAdapter(), GameEventListener {
 
     override fun gameStepChanged(stepName: String, displayName: String, player: GamePlayer?, round: Int) {
         val previous = _status.value
-        // the battle phase is over: a finished battle window must not linger while the game moves on
-        if (_battle.value?.ended == true) _battle.value = null
+        // a finished battle stays with its result until "Continue", as the desktop's "Press Space to Close", when a
+        // player of this device fought in it; one only watched (AI or another device) must not linger as the game moves on
+        _battle.value?.takeIf { it.ended && it.attacker !in humanPlayers && it.defender !in humanPlayers }?.let { _battle.value = null }
         if (AppSettings.current.vibrateOnTurn && isHuman(player) && !previous.isHumanTurn && previous.playerName.isNotBlank()) {
             Haptics.yourTurn()
         }
@@ -1050,6 +1054,7 @@ object GameController : HumanPlayerUiAdapter(), GameEventListener {
                 steps = steps,
                 round = if (newRound) it.round + 1 else it.round,
                 firedThisRound = if (newRound) emptySet() else it.firedThisRound,
+                diceThisRound = if (newRound) emptyMap() else it.diceThisRound,
                 attackingUnits = it.attackingUnits - gone,
                 defendingUnits = it.defendingUnits - gone,
                 dying = it.dying - gone,
@@ -1066,6 +1071,7 @@ object GameController : HumanPlayerUiAdapter(), GameEventListener {
                 currentStep = step,
                 round = if (newRound) it.round + 1 else it.round,
                 firedThisRound = if (newRound) emptySet() else it.firedThisRound,
+                diceThisRound = if (newRound) emptyMap() else it.diceThisRound,
                 attackingUnits = it.attackingUnits - gone,
                 defendingUnits = it.defendingUnits - gone,
                 dying = it.dying - gone,
@@ -1108,7 +1114,11 @@ object GameController : HumanPlayerUiAdapter(), GameEventListener {
             lastDiceHits = hits,
             diceStep = stepName,
             lastDiceSide = side,
-            lastDiceByStrength = byStrength,
+            // a side may roll twice in a round (AA or first strike, then the rest): its dice add up
+            diceThisRound = if (side.isBlank()) current.diceThisRound else {
+                val earlier = current.diceThisRound[side].orEmpty()
+                current.diceThisRound + (side to (earlier.keys + byStrength.keys).associateWith { earlier[it].orEmpty() + byStrength[it].orEmpty() })
+            },
             firedThisRound = if (side.isNotBlank()) current.firedThisRound + side else current.firedThisRound,
             log = current.log + "$stepName: rolled ${values.joinToString(" ")} ($hits hits)",
         )

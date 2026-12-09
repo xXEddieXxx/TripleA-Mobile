@@ -110,16 +110,21 @@ object MoveHelper {
      * lets cargo unload regardless of its own movement (the transport carries it), so it stays
      * selectable for an unload or amphibious assault in the same turn. In edit mode every own unit
      * moves freely, whatever its movement left (other players' units are fixed with remove and add).
+     * In combat move, as the desktop's MovePanel.getMovableMatch, units that may not move then
+     * (canNotMoveDuringCombatMove) are left out.
      */
-    fun movableUnits(session: GameSession, player: GamePlayer, territory: Territory): List<Unit> {
+    fun movableUnits(session: GameSession, player: GamePlayer, territory: Territory, nonCombat: Boolean): List<Unit> {
         session.gameData.acquireReadLock().use {
             val editMode = EditDelegate.getEditMode(session.gameData.properties)
+            val combatMove = Matches.unitCanMoveDuringCombatMove()
             return territory.units.filter {
                 // no infrastructure filter, as on the desktop: "isAA" units are infrastructure and still move
                 it.owner == player && (
                     editMode ||
-                        Matches.unitHasMovementLeft().test(it) ||
-                        (territory.isWater && Matches.unitIsBeingTransported().test(it))
+                        (
+                            (nonCombat || combatMove.test(it)) &&
+                                (Matches.unitHasMovementLeft().test(it) || (territory.isWater && Matches.unitIsBeingTransported().test(it)))
+                            )
                     )
             }
         }
@@ -158,12 +163,9 @@ object MoveHelper {
      * screen, where the next tap is the destination.
      */
     fun scrollerStops(session: GameSession, player: GamePlayer, nonCombat: Boolean): List<Pair<Territory, List<Unit>>> {
-        val combatMove = Matches.unitCanMoveDuringCombatMove()
         session.gameData.acquireReadLock().use {
-            val anyPhase = nonCombat || EditDelegate.getEditMode(session.gameData.properties)
             return session.gameData.map.territories.flatMap { territory ->
-                movableUnits(session, player, territory)
-                    .filter { anyPhase || combatMove.test(it) }
+                movableUnits(session, player, territory, nonCombat)
                     .groupBy { it.type }
                     .values.map { territory to it }
             }
