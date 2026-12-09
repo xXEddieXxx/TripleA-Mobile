@@ -68,7 +68,8 @@ data class TimeControlDto(val type: String, @OptIn(ExperimentalSerializationApi:
 
 /**
  * HUMAN seats with a username are invitations (filled, not ready), OPEN seats wait for someone to join.
- * [visibility]: public (everyone's lobby), friends (the creator's friends) or link (only with the invite code).
+ * [visibility]: public (everyone's lobby), friends (the creator's friends), link (only with the invite code) or
+ * v4 password (everyone's lobby, but joining and watching need [password] first: POST /games/{id}/unlock).
  * [timeControl]: the intended pace only, null for no preference; it has no technical effect. With
  * [allowSpectators] users who can see the game may watch it while it runs, with a delay.
  * [abandonAfterDays]: 30 (default) resigns a player whose oldest open question has waited that long; 0 never.
@@ -92,7 +93,13 @@ data class CreateGameRequest(
     val options: Map<String, String> = emptyMap(),
     /** v4: every player's out-of-turn casualty choices are answered at once by their standing order (cheapest first when the player has no order). */
     val autoCasualties: Boolean = true,
+    /** v4: the password of a password game (4 to 64 characters); ignored for the other visibilities. */
+    val password: String? = null,
 )
+
+/** POST /games/{id}/unlock (v4): [password] of a password game; right, the caller may join and watch it from now on (else 403). */
+@Serializable
+data class UnlockRequest(val password: String)
 
 /** Deprecated: no effect any more (there are no clocks); kept for compatibility. */
 @Serializable
@@ -216,6 +223,8 @@ data class UpdateGameRequest(
     /** Replaces the game options as a whole (see [CreateGameRequest.options]); null keeps them. */
     val options: Map<String, String>? = null,
     val autoCasualties: Boolean? = null,
+    /** v4: a new password; needed when [visibility] becomes password, null keeps the current one. */
+    val password: String? = null,
 )
 
 /**

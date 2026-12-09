@@ -163,3 +163,7 @@
 {"mapName":"minimap","gameName":"Minimap","seats":[{"nation":"Russians","kind":"HUMAN","username":"alice"},{"nation":"Germans","kind":"FAST_AI","username":"bob","resigned":true}],"autoCasualties":false}
 {"autoCasualties":false}
 {"id":"Ab3dEf6hIj9k","mapName":"minimap","gameName":"Minimap","status":"lobby","seats":[{"nation":"Russians","kind":"HUMAN","username":"alice","ready":true},{"nation":"Germans","kind":"OPEN"}],"version":0,"round":0,"step":null,"currentPlayer":null,"inviteCode":"Zx9Yw8Vu7Ts6","creator":"alice","autoCasualties":false}
+{"mapName":"minimap","gameName":"Minimap","seats":[{"nation":"Russians","kind":"HUMAN","username":"alice"},{"nation":"Germans","kind":"FAST_AI","username":"bob","resigned":true}],"visibility":"password","password":"secret"}
+{"visibility":"password","password":"secret"}
+{"password":"secret"}
+{"id":"Ab3dEf6hIj9k","mapName":"minimap","gameName":"Minimap","status":"lobby","seats":[{"nation":"Russians","kind":"HUMAN","username":"alice","ready":true},{"nation":"Germans","kind":"OPEN"}],"version":0,"round":0,"step":null,"currentPlayer":null,"visibility":"password","inviteCode":"Zx9Yw8Vu7Ts6","creator":"alice"}

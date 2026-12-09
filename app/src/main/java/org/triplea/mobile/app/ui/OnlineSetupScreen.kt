@@ -47,6 +47,7 @@ import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Leaderboard
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Public
@@ -140,18 +141,19 @@ private val SEAT_PICKER_WIDTH = 148.dp
 private val MAP_HERO_HEIGHT = 132.dp
 
 /** Who may see and join an online game: the server's visibility value and its label. */
-private val visibilities = listOf("link" to "Invite code", "friends" to "Friends", "public" to "Public")
+private val visibilities = listOf("link" to "Invite code", "friends" to "Friends", "public" to "Public", "password" to "Password")
 
 internal fun visibilityLabel(game: GameInfoDto) = visibilities.firstOrNull { it.first == game.visibility }?.second ?: game.visibility
 
-private fun visibilityIcon(value: String) = when (value) {
+internal fun visibilityIcon(value: String) = when (value) {
     "link" -> Icons.Filled.Key
     "friends" -> Icons.Filled.Group
+    "password" -> Icons.Filled.Lock
     else -> Icons.Filled.Public
 }
 
 /** The pace choices of a game, as the server's time control types; null is "No preference". */
-private val paces = listOf("live", "hours", "daily")
+internal val paces = listOf("live", "hours", "daily")
 
 /** The pace of [control] for chips and cards; old games may still carry the former clock types. */
 internal fun paceLabel(control: TimeControlDto?): String =
@@ -166,7 +168,7 @@ internal fun paceLabel(control: TimeControlDto?): String =
         else -> control.type
     }
 
-private fun paceIcon(control: TimeControlDto?) = when (control?.type) {
+internal fun paceIcon(control: TimeControlDto?) = when (control?.type) {
     null -> Icons.Filled.TimerOff
     "live", "blitz" -> Icons.Filled.Bolt
     "hours", "rapid" -> Icons.Filled.Timer
@@ -226,6 +228,9 @@ fun OnlineSetupScreen(
     var choosing by rememberSaveable { mutableStateOf(gameId == null) }
     var installed by remember { mutableStateOf<List<MobileEngine.InstalledGame>?>(null) }
     var inviteFor by remember { mutableStateOf<String?>(null) }
+    // a password game's free seat taken before it was unlocked: the nation; and the creator's "Password" choice
+    var passwordSeat by remember { mutableStateOf<String?>(null) }
+    var settingPassword by remember { mutableStateOf(false) }
     var showMore by remember { mutableStateOf(false) }
     // the "Ready again" pill: my Ready was reset by someone else's change
     var wasReady by remember { mutableStateOf(false) }
@@ -274,7 +279,8 @@ fun OnlineSetupScreen(
                 pick.mapName,
                 pick.gameName,
                 nations.mapIndexed { i, nation -> if (i == 0) SeatDto(nation, "HUMAN", me) else SeatDto(nation, "OPEN") },
-                visibility = old?.visibility ?: "friends",
+                // the app never knows a game's password: a map change of a password game asks for it again
+                visibility = old?.visibility?.takeIf { it != "password" } ?: "friends",
                 timeControl = old?.timeControl,
                 allowSpectators = old?.allowSpectators ?: true,
                 rated = old?.rated ?: false,
@@ -472,7 +478,9 @@ fun OnlineSetupScreen(
                                 leadingIcon = { Icon(visibilityIcon(value), contentDescription = null) },
                                 onClick = {
                                     visibilityMenu = false
-                                    if (value != current.visibility) patch(current, UpdateGameRequest(visibility = value))
+                                    // Password again: a new password
+                                    if (value == "password") settingPassword = true
+                                    else if (value != current.visibility) patch(current, UpdateGameRequest(visibility = value))
                                 },
                             )
                         }
@@ -516,11 +524,32 @@ fun OnlineSetupScreen(
                             "Free" to { setSeat(current, seat.nation, "OPEN") },
                             "Invite friend…" to { inviteFor = seat.nation },
                         ) + computerSeats.map { (kind, label) -> label to { setSeat(current, seat.nation, kind) } }
-                        seat.kind == "OPEN" -> listOf("Take seat" to { run { it.join(current.id, seat.nation, current.inviteCode) } })
+                        seat.kind == "OPEN" -> listOf(
+                            "Take seat" to {
+                                if (current.visibility == "password" && current.id !in unlockedGames) passwordSeat = seat.nation
+                                else run { joinOrForget(it, current, seat.nation) }
+                            },
+                        )
                         seat.username == me -> listOf("Free" to { run { server -> server.leave(current.id, seat.nation); fetch(server, current.id) } })
                         else -> emptyList()
                     }
                     NationRow(seat.nation) { SeatPicker(seat, me, showReady = lobby, options) }
+                }
+            }
+            passwordSeat?.let { nation ->
+                GamePasswordDialog("Password for ${current.gameName}", "Join", checkLength = false, onDismiss = { passwordSeat = null }) { password ->
+                    passwordSeat = null
+                    run { server ->
+                        server.unlock(current.id, password)
+                        unlockedGames += current.id
+                        server.join(current.id, nation)
+                    }
+                }
+            }
+            if (settingPassword) {
+                GamePasswordDialog("Game password", "Set", checkLength = true, onDismiss = { settingPassword = false }) { password ->
+                    settingPassword = false
+                    patch(current, UpdateGameRequest(visibility = "password", password = password))
                 }
             }
             val ready = mine.isNotEmpty() && mine.all { it.ready }

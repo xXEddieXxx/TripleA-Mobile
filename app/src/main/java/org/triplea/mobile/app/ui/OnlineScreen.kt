@@ -12,6 +12,16 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.core.content.edit
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.takeOrElse
+import org.triplea.mobile.app.online.LobbyFilter
+import org.triplea.mobile.protocol.TimeControlDto
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -173,6 +183,10 @@ fun OnlineScreen(
     // null: a server without /players/active (404) or not loaded yet
     var active by remember { mutableStateOf<ActivePlayersDto?>(null) }
     var showActive by remember { mutableStateOf(false) }
+    // here, not in the tab: switching tabs keeps the lobby's filters
+    var lobbyFilter by remember { mutableStateOf(LobbyFilter()) }
+    // a locked password game whose Watch asks for the password
+    var watchLocked by remember { mutableStateOf<GameInfoDto?>(null) }
     var showJoinByCode by remember { mutableStateOf(false) }
     var showMenu by remember { mutableStateOf(false) }
     var tab by rememberSaveable { mutableIntStateOf(0) }
@@ -250,7 +264,11 @@ fun OnlineScreen(
             return@run
         }
         if (game.status != "running") error("This game is over")
-        GameController.startOnline(server, game, username.orEmpty(), spectate)
+        if (spectate && game.visibility == "password") {
+            forgettingUnlock(id) { GameController.startOnline(server, game, username.orEmpty(), spectate) }
+        } else {
+            GameController.startOnline(server, game, username.orEmpty(), spectate)
+        }
         scope.launch { onOpenGame() }
     }
 
@@ -398,8 +416,11 @@ fun OnlineScreen(
                 0 -> GamesTab(games, me, previews, busy, onNew = { onOpenSetup(null) }) { game ->
                     if (game.status == "lobby") onOpenSetup(game.id) else open(game.id, known = game)
                 }
-                1 -> LobbyTab(lobbyGames, me, previews, busy, onOpenProfile, onJoinByCode = { showJoinByCode = true }, onOpenSetup = onOpenSetup) {
-                    open(it.id, spectate = true, known = it)
+                1 -> LobbyTab(
+                    lobbyGames, me, previews, busy, lobbyFilter, { lobbyFilter = it }, onOpenProfile,
+                    onJoinByCode = { showJoinByCode = true }, onOpenSetup = onOpenSetup,
+                ) {
+                    if (it.visibility == "password" && it.id !in unlockedGames) watchLocked = it else open(it.id, spectate = true, known = it)
                 }
                 else -> FriendsTab(friends, enabled = !busy, change = ::change, onOpenChat = onOpenChat, onOpenProfile = onOpenProfile)
             }
@@ -408,6 +429,15 @@ fun OnlineScreen(
 
     if (username == null) return
     ModerationDialog()
+    watchLocked?.let { game ->
+        GamePasswordDialog("Password for ${game.gameName}", "Watch", checkLength = false, onDismiss = { watchLocked = null }) { password ->
+            watchLocked = null
+            run(done = { open(game.id, spectate = true, known = game) }) { server ->
+                server.unlock(game.id, password)
+                unlockedGames += game.id
+            }
+        }
+    }
     active?.takeIf { showActive }?.let { list ->
         ActivePlayersSheet(
             list,
@@ -541,33 +571,85 @@ private fun ColumnScope.GamesTab(
     }
 }
 
-/** Open games to join, running games to watch, and the folded lobby chat below. */
+/** The filters above the lobby list: a search, the kinds of game, the pace and "No password". */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun LobbyFilters(filter: LobbyFilter, onChange: (LobbyFilter) -> kotlin.Unit) {
+    Column {
+        OutlinedTextField(
+            filter.query,
+            { onChange(filter.copy(query = it)) },
+            placeholder = { Text("Search game or map") },
+            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+            trailingIcon = {
+                if (filter.query.isNotEmpty()) IconButton(onClick = { onChange(filter.copy(query = "")) }) { Icon(Icons.Filled.Close, contentDescription = "clear search") }
+            },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            FilterChip(filter.open, { onChange(filter.copy(open = !filter.open)) }, label = { Text("Open") })
+            FilterChip(filter.full, { onChange(filter.copy(full = !filter.full)) }, label = { Text("Full") })
+            FilterChip(filter.running, { onChange(filter.copy(running = !filter.running)) }, label = { Text("Running") })
+            var paceMenu by remember { mutableStateOf(false) }
+            Box {
+                val pace = filter.pace?.let { TimeControlDto(it) }
+                FilterChip(
+                    pace != null,
+                    { paceMenu = true },
+                    label = { Text(pace?.let(::paceLabel) ?: "Any pace") },
+                    leadingIcon = { Icon(paceIcon(pace), contentDescription = null, Modifier.size(18.dp)) },
+                )
+                DropdownMenu(expanded = paceMenu, onDismissRequest = { paceMenu = false }) {
+                    (listOf<String?>(null) + paces).forEach { type ->
+                        DropdownMenuItem(
+                            text = { Text(type?.let { paceLabel(TimeControlDto(it)) } ?: "Any pace") },
+                            onClick = { paceMenu = false; onChange(filter.copy(pace = type)) },
+                        )
+                    }
+                }
+            }
+            FilterChip(
+                filter.hidePassword,
+                { onChange(filter.copy(hidePassword = !filter.hidePassword)) },
+                label = { Text("No password") },
+                leadingIcon = { Icon(Icons.Filled.Lock, contentDescription = null, Modifier.size(18.dp)) },
+            )
+        }
+    }
+}
+
+/**
+ * The lobby: games of others, open to join, full and waiting to start, and running ones to watch, as [filter] picks
+ * them; the folded lobby chat below.
+ */
 @Composable
 private fun ColumnScope.LobbyTab(
     lobbyGames: List<GameInfoDto>,
     me: String,
     previews: Map<String, Path?>,
     busy: Boolean,
+    filter: LobbyFilter,
+    onFilter: (LobbyFilter) -> kotlin.Unit,
     onOpenProfile: (String) -> kotlin.Unit,
     onJoinByCode: () -> kotlin.Unit,
     onOpenSetup: (String) -> kotlin.Unit,
     onWatch: (GameInfoDto) -> kotlin.Unit,
 ) {
-    val (joinable, full) = lobbyGames.filter { game -> game.status == "lobby" && game.seats.none { it.username == me } }
-        .partition { game -> game.seats.any { it.kind == "OPEN" } }
-    // a full game is only of use to someone who may watch it once it starts
-    val upcoming = full.filter { it.allowSpectators }
-    // running games the server lets me watch; version 0: no save old enough for spectators yet
-    val watchable = lobbyGames.filter { it.status == "running" && it.version > 0 }
+    // my own games are in the Games tab
+    val shown = lobbyGames.filter { game -> game.seats.none { it.username == me } && filter.matches(game) }
+    val (waiting, running) = shown.partition { it.status == "lobby" }
+    val (open, full) = waiting.partition { game -> game.seats.any { it.kind == "OPEN" } }
     LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(vertical = 4.dp)) {
-        item(key = "hOpen") { Heading("Open games · ${joinable.size}") }
-        if (joinable.isEmpty()) item(key = "none") { EmptyState(Icons.Filled.Public, "No open games right now", Modifier.padding(vertical = 0.dp)) }
-        items(joinable, key = { it.id }) { game -> LobbyCard(game, me, previews[game.mapName], enabled = !busy) { onOpenSetup(game.id) } }
-        if (upcoming.isNotEmpty()) item(key = "hFull") { Heading("Full · starting soon · ${upcoming.size}") }
-        items(upcoming, key = { it.id }) { game -> LobbyCard(game, me, previews[game.mapName], enabled = !busy) { onOpenSetup(game.id) } }
+        item(key = "filters") { LobbyFilters(filter, onFilter) }
+        if (shown.isEmpty()) item(key = "none") { EmptyState(Icons.Filled.Public, "No games match", Modifier.padding(vertical = 0.dp)) }
+        if (open.isNotEmpty()) item(key = "hOpen") { Heading("Open games · ${open.size}") }
+        items(open, key = { it.id }) { game -> LobbyCard(game, me, previews[game.mapName], "Join", enabled = !busy) { onOpenSetup(game.id) } }
+        if (full.isNotEmpty()) item(key = "hFull") { Heading("Full · starting soon · ${full.size}") }
+        items(full, key = { it.id }) { game -> LobbyCard(game, me, previews[game.mapName], "View", enabled = !busy) { onOpenSetup(game.id) } }
+        if (running.isNotEmpty()) item(key = "hWatch") { Heading("Running · ${running.size}") }
+        items(running, key = { "w" + it.id }) { game -> WatchCard(game, previews[game.mapName], enabled = !busy) { onWatch(game) } }
         item(key = "code") { TextButton(onClick = onJoinByCode, enabled = !busy) { Text("Join with an invite code") } }
-        if (watchable.isNotEmpty()) item(key = "hWatch") { Heading("Live · ${watchable.size}") }
-        items(watchable, key = { "w" + it.id }) { game -> WatchCard(game, me, previews[game.mapName], enabled = !busy) { onWatch(game) } }
     }
     ChatBar("lobby", me, onOpenProfile)
 }
@@ -696,7 +778,7 @@ private fun GameRow(
             val line = if (game.rated && status.isNotEmpty()) "Rated · $status" else status
             if (line.isNotEmpty()) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    statusIcon?.let { Icon(it, contentDescription = null, tint = statusColor, modifier = Modifier.size(18.dp).padding(end = 4.dp)) }
+                    statusIcon?.let { Icon(it, contentDescription = null, tint = statusColor.takeOrElse { LocalContentColor.current }, modifier = Modifier.size(18.dp).padding(end = 4.dp)) }
                     Text(line, style = MaterialTheme.typography.bodyMedium, color = statusColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
@@ -760,17 +842,30 @@ private fun GameCard(
 
 /** A lobby game I hold no seat in; Join (or a tap) opens its setup, where a free seat is taken. */
 @Composable
-private fun LobbyCard(game: GameInfoDto, me: String, preview: Path?, enabled: Boolean, onOpen: () -> kotlin.Unit) {
+private fun LobbyCard(game: GameInfoDto, me: String, preview: Path?, action: String, enabled: Boolean, onOpen: () -> kotlin.Unit) {
     Card(Modifier.fillMaxWidth().then(if (enabled) Modifier.clickable(onClick = onOpen) else Modifier)) {
-        GameRow(game, preview, gameStatus(game, me)) { Button(onClick = onOpen, enabled = enabled) { Text("Join") } }
+        GameRow(game, preview, gameStatus(game, me), statusIcon = lockOf(game)) { Button(onClick = onOpen, enabled = enabled) { Text(action) } }
     }
 }
 
-/** A running game anyone may watch: whose turn it is and the Watch button. */
+/** The lock of a password game, shown before its status. */
+private fun lockOf(game: GameInfoDto) = if (game.visibility == "password") Icons.Filled.Lock else null
+
+/**
+ * A running game of others: its pace and the Watch button, greyed out without spectators. Version 0: the server
+ * has no save old enough for spectators yet.
+ */
 @Composable
-private fun WatchCard(game: GameInfoDto, me: String, preview: Path?, enabled: Boolean, onWatch: () -> kotlin.Unit) {
-    Card(Modifier.fillMaxWidth()) {
-        GameRow(game, preview, gameStatus(game, me)) { OutlinedButton(onClick = onWatch, enabled = enabled) { Text("Watch") } }
+private fun WatchCard(game: GameInfoDto, preview: Path?, enabled: Boolean, onWatch: () -> kotlin.Unit) {
+    val watchable = game.allowSpectators && game.version > 0
+    val status = listOfNotNull(
+        if (game.allowSpectators) "Running" else "No spectators",
+        game.timeControl?.let(::paceLabel),
+    ).joinToString(" · ")
+    Card(Modifier.fillMaxWidth().alpha(if (game.allowSpectators) 1f else 0.6f)) {
+        GameRow(game, preview, status, statusIcon = lockOf(game)) {
+            if (game.allowSpectators) OutlinedButton(onClick = onWatch, enabled = enabled && watchable) { Text("Watch") }
+        }
     }
 }
 

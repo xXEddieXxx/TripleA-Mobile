@@ -262,6 +262,10 @@ internal object Samples {
         RestSample(CreateGameRequest.serializer(), CreateGameRequest("minimap", "Minimap", seats, autoCasualties = false)),
         RestSample(UpdateGameRequest.serializer(), UpdateGameRequest(autoCasualties = false)),
         RestSample(GameInfoDto.serializer(), lobbyGame.copy(autoCasualties = false)),
+        RestSample(CreateGameRequest.serializer(), CreateGameRequest("minimap", "Minimap", seats, visibility = "password", password = "secret")),
+        RestSample(UpdateGameRequest.serializer(), UpdateGameRequest(visibility = "password", password = "secret")),
+        RestSample(UnlockRequest.serializer(), UnlockRequest("secret")),
+        RestSample(GameInfoDto.serializer(), lobbyGame.copy(visibility = "password")),
     )
 
     private val modAction get() = ModActionDto(9, "mod", "bob", "mute", 2, "spam", 1_800_000_600_000, 1_800_000_000_000)

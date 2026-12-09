@@ -313,6 +313,21 @@ class ServerApiTest {
     }
 
     @Test
+    fun `unlock a password game`() {
+        store.tokens = TokensDto("a1", "r1", 900, "alice")
+        server.enqueue(MockResponse.Builder().code(204).build())
+        server.enqueue(json(403, """{"error":"Wrong password"}"""))
+
+        api.unlock("g1", "secret")
+        val request = server.takeRequest()
+        assertThat(request.url.encodedPath).isEqualTo("/games/g1/unlock")
+        assertThat(request.body!!.utf8()).isEqualTo("""{"password":"secret"}""")
+        val e = runCatching { api.unlock("g1", "wrong") }.exceptionOrNull() as ServerException
+        assertThat(e.status).isEqualTo(403)
+        assertThat(e.message).contains("Wrong password")
+    }
+
+    @Test
     fun `friends, blocks and chat`() {
         store.tokens = TokensDto("a1", "r1", 900, "alice")
         server.enqueue(json(200, """[{"username":"bob","status":"incoming","online":false}]"""))

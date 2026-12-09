@@ -48,6 +48,7 @@ import org.triplea.mobile.protocol.StandingOrdersDto
 import org.triplea.mobile.protocol.TakeOverRequest
 import org.triplea.mobile.protocol.TokensDto
 import org.triplea.mobile.protocol.TurnsDto
+import org.triplea.mobile.protocol.UnlockRequest
 import org.triplea.mobile.protocol.UpdateGameRequest
 
 /** A non-2xx answer of the server; [message] is the server's ErrorDto text. */
@@ -136,6 +137,9 @@ class ServerApi(baseUrl: String, private val tokens: TokenStore, internal val cl
     /** Takes the OPEN seat [nation] of lobby game [id]; link games need [inviteCode]. */
     fun join(id: String, nation: String, inviteCode: String? = null): GameInfoDto =
         authed(GameInfoDto.serializer()) { post("/games/$id/join", JoinRequest.serializer(), JoinRequest(nation, inviteCode)) }
+
+    /** The password of password game [id]: from now on the user may join and watch it (403 for a wrong one). */
+    fun unlock(id: String, password: String) = done { post("/games/$id/unlock", UnlockRequest.serializer(), UnlockRequest(password)) }
 
     fun leave(id: String, nation: String) = done { post("/games/$id/leave", LeaveRequest.serializer(), LeaveRequest(nation)) }
 

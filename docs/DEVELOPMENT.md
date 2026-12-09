@@ -419,8 +419,9 @@ the game; a human seat on a phone is played through JSON messages (`protocol/`):
   All server calls go through `OnlineApi.forUrl`, one `ServerApi` per process, because refresh tokens
   are single-use and two instances refreshing at once would log the user out.
 - **Spectators** (milestone 3b, protocol v3): the Online screen's Lobby tab lists the running games
-  the server lets the user watch (public or a friend's friends-only game that allows spectators,
-  `CreateGameRequest.allowSpectators`, no seat of theirs). "Watch" opens the game screen read-only:
+  of others it may see (public, password or a friend's friends-only game, no seat of theirs); those
+  that allow spectators (`CreateGameRequest.allowSpectators`) can be watched, a password game after
+  its password. "Watch" opens the game screen read-only:
   `GameController.startOnline(..., spectate = true)` builds an `OnlineSession` whose `GameConnection`
   sends `Watch(gameId)` after `Hello`, downloads `GET /games/{id}/save?spectate=true&version=<the
   announced one>` (so held events match the copy; the newest allowed once it is no longer kept) and drops every
@@ -540,8 +541,13 @@ the game; a human seat on a phone is played through JSON messages (`protocol/`):
   - **Games:** the player's games and "New online game". A running game opens on tap ("Your
     turn"), a finished one shows its winners, an aborted one its reason (`GameInfoDto.error`). A
     lobby game (every new game starts in status `lobby`) opens the setup screen.
-  - **Lobby:** visible lobby games with an open seat the player does not hold yet ("Join" or a tap
-    opens the setup screen), running games to watch ("Watch"); "Join with an invite code" takes the
+  - **Lobby:** others' games in sections Open games ("Join" or a tap opens the setup screen), Full
+    ("View") and Running ("Watch"; greyed out with "No spectators" when the game allows none), picked by
+    the filters on top (`LobbyFilter`: search over game and map name, chips Open / Full / Running, pace,
+    "No password"; kept in `OnlineScreen` across tab switches). Password games (visibility `password`)
+    show a lock; Take seat and Watch ask for the password once per process (`GamePasswordDialog`,
+    `ServerApi.unlock`, `POST /games/{id}/unlock`, remembered in `unlockedGames`); the creator sets it
+    with the visibility chip. "Join with an invite code" takes the
     code (or the `<game id>:<code>` invite the copy button shares), looks the game up
     (`ServerApi.gameByCode`, `GET /games/by-code/{code}`) and offers its open seats, then opens the setup
     screen; the lobby chat underneath.

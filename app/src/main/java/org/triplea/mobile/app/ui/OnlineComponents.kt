@@ -22,7 +22,9 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.TextButton
 import androidx.compose.ui.semantics.contentDescription
+import org.triplea.mobile.online.client.ServerApi
 import org.triplea.mobile.protocol.ActivePlayersDto
+import org.triplea.mobile.protocol.GameInfoDto
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -261,3 +263,47 @@ internal fun ActivePlayersSheet(
 
 /** A free seat's green: readable on the light and the dark theme. */
 internal val FREE_SEAT = Color(0xFF2E9E5B)
+
+/** The password lengths the server accepts for a password game. */
+internal val GAME_PASSWORD_LENGTH = 4..64
+
+// shortcut: in memory, so after a restart the password is asked once more (the server still knows the unlock); fine for a lobby
+/** Password games this app unlocked: joining and watching them asks no more. */
+internal val unlockedGames: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
+/**
+ * Runs [call] on password game [id]; a failure forgets its unlock (the creator may have set a new password, which
+ * drops every unlock), so the next try asks for the password again.
+ */
+internal fun <T> forgettingUnlock(id: String, call: () -> T): T =
+    try {
+        call()
+    } catch (e: Exception) {
+        unlockedGames -= id
+        throw e
+    }
+
+/** Takes seat [nation] of [game]; for a password game see [forgettingUnlock]. */
+internal fun joinOrForget(server: ServerApi, game: GameInfoDto, nation: String): GameInfoDto =
+    if (game.visibility == "password") forgettingUnlock(game.id) { server.join(game.id, nation) } else server.join(game.id, nation, game.inviteCode)
+
+/**
+ * Asks for a game password: [title] and [action] say what it is for (unlocking a game or setting its password); a
+ * new one ([checkLength]) must have [GAME_PASSWORD_LENGTH] characters.
+ */
+@Composable
+internal fun GamePasswordDialog(title: String, action: String, checkLength: Boolean, onDismiss: () -> kotlin.Unit, onSubmit: (String) -> kotlin.Unit) {
+    var password by remember { mutableStateOf("") }
+    val ok = if (checkLength) password.length in GAME_PASSWORD_LENGTH else password.isNotEmpty()
+    AppDialog(
+        title = title,
+        subtitle = if (checkLength) "${GAME_PASSWORD_LENGTH.first} to ${GAME_PASSWORD_LENGTH.last} characters" else null,
+        onDismiss = onDismiss,
+        buttons = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+            Button(enabled = ok, onClick = { onSubmit(password) }) { Text(action) }
+        },
+    ) {
+        Column(Modifier.padding(horizontal = 20.dp)) { PasswordField("Password", password) { password = it.take(GAME_PASSWORD_LENGTH.last) } }
+    }
+}
