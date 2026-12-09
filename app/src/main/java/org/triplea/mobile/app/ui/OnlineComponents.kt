@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -86,12 +85,17 @@ internal fun Initial(username: String, size: Dp, modifier: Modifier = Modifier) 
 /** The icon every account has until it picks one (the server's column default). */
 private const val DEFAULT_ICON = "emblem:default"
 
+/** The account's [icon]; the default emblem or none (not known) keeps the coloured initial the lists always showed. */
+@Composable
+internal fun UserIcon(username: String, icon: String?, size: Dp, modifier: Modifier = Modifier) {
+    if (icon != null && icon != DEFAULT_ICON) Box(modifier) { ProfileIcon(icon, username, size) } else Initial(username, size, modifier)
+}
+
 /** The initial with the status dot at the bottom right (none for a null [dot]); a tap runs [onClick] (the profile). */
 @Composable
 internal fun Avatar(username: String, dot: Color?, onClick: () -> kotlin.Unit, size: Dp = 40.dp, icon: String? = null) {
     Box(Modifier.size(size).clickable(onClickLabel = "profile of $username", onClick = onClick)) {
-        // every account has an icon; the default emblem keeps the coloured initial the lists always showed
-        if (icon != null && icon != DEFAULT_ICON) ProfileIcon(icon, username, size) else Initial(username, size, Modifier.fillMaxSize())
+        UserIcon(username, icon, size)
         if (dot != null) {
             Box(
                 Modifier.align(Alignment.BottomEnd).size(13.dp)

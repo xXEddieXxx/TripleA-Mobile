@@ -7,7 +7,11 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import android.text.format.DateUtils
 import androidx.compose.foundation.Image
+import android.content.Context
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.core.content.edit
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -325,9 +329,10 @@ fun OnlineScreen(
                     if (me != null) {
                         active?.takeIf { it.total > 0 && !mustRename }?.let { ActivePlayersIndicator(it.total) { showActive = true } }
                         Box {
-                            // my initial opens the account menu, as in most online games
+                            // my icon opens the account menu, as in most online games; the server lists me among the active players
                             IconButton(onClick = { showMenu = true }) {
-                                Initial(me, 32.dp, Modifier.semantics { contentDescription = "menu of $me" })
+                                val myIcon = active?.players?.firstOrNull { it.username == me }?.icon
+                                UserIcon(me, myIcon, 32.dp, Modifier.semantics { contentDescription = "menu of $me" })
                             }
                             DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
                                 // a pending rename leaves only Log out
@@ -406,7 +411,8 @@ fun OnlineScreen(
     active?.takeIf { showActive }?.let { list ->
         ActivePlayersSheet(
             list,
-            known = friends.mapTo(HashSet()) { it.username },
+            // me too: the server lists me, and I cannot befriend myself
+            known = friends.mapTo(hashSetOf(username.orEmpty())) { it.username },
             enabled = !busy,
             onAdd = { who -> change { it.requestFriend(who) } },
             onProfile = { who -> showActive = false; onOpenProfile(who) },
@@ -449,7 +455,10 @@ private fun OnlineTab(selected: Boolean, label: String, count: Int, what: String
 
 private fun isMyTurn(game: GameInfoDto, me: String) = game.status == "running" && game.turn?.let { !it.ai && it.username == me } == true
 
-/** My games in sections: my turn first (least time left first), then waiting, in setup and finished (folded). */
+/**
+ * My games in sections: my turn first (least time left first), then waiting, in setup, finished and archived (both
+ * folded). A long press archives a game; the archive is this device's only, and a new turn of mine takes a game out of it.
+ */
 @Composable
 private fun ColumnScope.GamesTab(
     games: List<GameInfoDto>,
@@ -460,10 +469,37 @@ private fun ColumnScope.GamesTab(
     onOpen: (GameInfoDto) -> kotlin.Unit,
 ) {
     var showFinished by rememberSaveable { mutableStateOf(false) }
-    val running = games.filter { it.status == "running" }
+    var showArchived by rememberSaveable { mutableStateOf(false) }
+    val prefs = LocalContext.current.getSharedPreferences("archive", Context.MODE_PRIVATE)
+    // game id -> the start of my turn it was archived in ("" if none): only a later turn of mine brings it back
+    var archived by remember {
+        mutableStateOf(prefs.getStringSet("games", null).orEmpty().associate { it.substringBefore('|') to it.substringAfter('|') })
+    }
+    fun saveArchive(entries: Map<String, String>) {
+        archived = entries
+        prefs.edit { putStringSet("games", entries.mapTo(HashSet()) { (id, turn) -> "$id|$turn" }) }
+    }
+    fun turnOf(game: GameInfoDto) = if (isMyTurn(game, me)) game.turnSince?.toString().orEmpty() else ""
+    // a new turn of mine brings a game back; games the server no longer lists are dropped (none before the first load)
+    LaunchedEffect(games) {
+        if (games.isEmpty()) return@LaunchedEffect
+        val keep = archived.filter { (id, turn) -> games.any { it.id == id && (!isMyTurn(it, me) || turnOf(it) == turn) } }
+        if (keep != archived) saveArchive(keep)
+    }
+    val (inArchive, shown) = games.partition { it.id in archived }
+    val running = shown.filter { it.status == "running" }
     val (mine, waiting) = running.partition { isMyTurn(it, me) }
-    val setup = games.filter { it.status == "lobby" }
-    val done = games.filter { it.status != "running" && it.status != "lobby" }
+    val setup = shown.filter { it.status == "lobby" }
+    val done = shown.filter { it.status != "running" && it.status != "lobby" }
+    @Composable
+    fun card(game: GameInfoDto) {
+        val isArchived = game.id in archived
+        GameCard(
+            game, me, previews[game.mapName], enabled = !busy,
+            archiveLabel = if (isArchived) "Unarchive" else "Archive",
+            onArchive = { saveArchive(if (isArchived) archived - game.id else archived + (game.id to turnOf(game))) },
+        ) { onOpen(game) }
+    }
     Box(Modifier.weight(1f).fillMaxWidth()) {
         if (games.isEmpty() && !busy) {
             EmptyState(Icons.Filled.SportsEsports, "No games yet", action = "New game", onAction = onNew)
@@ -473,23 +509,26 @@ private fun ColumnScope.GamesTab(
             fun section(title: String, list: List<GameInfoDto>) {
                 if (list.isEmpty()) return
                 item(key = "h$title") { Heading("$title · ${list.size}") }
-                items(list, key = { it.id }) { game -> GameCard(game, me, previews[game.mapName], enabled = !busy) { onOpen(game) } }
+                items(list, key = { it.id }) { game -> card(game) }
+            }
+            fun folded(title: String, list: List<GameInfoDto>, open: Boolean, toggle: () -> kotlin.Unit) {
+                if (list.isEmpty()) return
+                item(key = "h$title") {
+                    Row(
+                        Modifier.fillMaxWidth().clickable(onClickLabel = if (open) "fold" else "unfold", onClick = toggle),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Heading("$title · ${list.size}", Modifier.weight(1f))
+                        Icon(if (open) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                if (open) items(list, key = { it.id }) { game -> card(game) }
             }
             section("Your turn", mine.sortedBy { it.turnSince ?: Long.MAX_VALUE })
             section("Waiting", waiting)
             section("Setting up", setup)
-            if (done.isNotEmpty()) {
-                item(key = "hFinished") {
-                    Row(
-                        Modifier.fillMaxWidth().clickable(onClickLabel = if (showFinished) "fold" else "unfold") { showFinished = !showFinished },
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Heading("Finished · ${done.size}", Modifier.weight(1f))
-                        Icon(if (showFinished) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
-                if (showFinished) items(done, key = { it.id }) { game -> GameCard(game, me, previews[game.mapName], enabled = !busy) {} }
-            }
+            folded("Finished", done, showFinished) { showFinished = !showFinished }
+            folded("Archive", inArchive, showArchived) { showArchived = !showArchived }
         }
         if (games.isNotEmpty()) {
             ExtendedFloatingActionButton(
@@ -675,8 +714,18 @@ private fun GameRow(
 
 /** One of my games; a tap opens a lobby game's setup or a running game. My turn stands out in the primary colours. */
 @Composable
-private fun GameCard(game: GameInfoDto, me: String, preview: Path?, enabled: Boolean, onOpen: () -> kotlin.Unit) {
-    val tappable = (game.status == "running" || game.status == "lobby") && enabled
+@OptIn(ExperimentalFoundationApi::class)
+private fun GameCard(
+    game: GameInfoDto,
+    me: String,
+    preview: Path?,
+    enabled: Boolean,
+    archiveLabel: String,
+    onArchive: () -> kotlin.Unit,
+    onOpen: () -> kotlin.Unit,
+) {
+    val tappable = game.status == "running" || game.status == "lobby"
+    var menu by remember { mutableStateOf(false) }
     val colors = if (isMyTurn(game, me)) {
         CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
     } else {
@@ -689,9 +738,23 @@ private fun GameCard(game: GameInfoDto, me: String, preview: Path?, enabled: Boo
         "Lost" -> MaterialTheme.colorScheme.error to null
         else -> Color.Unspecified to null
     }
-    Card(Modifier.fillMaxWidth().then(if (tappable) Modifier.clickable(onClick = onOpen) else Modifier), colors = colors) {
-        GameRow(game, preview, status, statusColor, statusIcon)
-        game.error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(start = 10.dp, end = 10.dp, bottom = 10.dp)) }
+    Box {
+        Card(
+            Modifier.fillMaxWidth().combinedClickable(
+                enabled = enabled,
+                onClickLabel = if (tappable) "open" else null,
+                onLongClickLabel = archiveLabel,
+                onLongClick = { menu = true },
+                onClick = { if (tappable) onOpen() },
+            ),
+            colors = colors,
+        ) {
+            GameRow(game, preview, status, statusColor, statusIcon)
+            game.error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(start = 10.dp, end = 10.dp, bottom = 10.dp)) }
+        }
+        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+            DropdownMenuItem(text = { Text(archiveLabel) }, onClick = { menu = false; onArchive() })
+        }
     }
 }
 
