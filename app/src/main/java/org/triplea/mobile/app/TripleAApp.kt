@@ -7,6 +7,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.triplea.mobile.MobileEngine
 import org.triplea.mobile.app.online.Notifications
+import org.triplea.mobile.app.push.PushPlatform
 import org.triplea.mobile.app.render.ImageCache
 import games.strategy.triplea.ResourceLoader
 
@@ -41,8 +42,9 @@ object AppServices {
         MobileEngine.configure(rootDir)
         MobileEngine.setEngineAssetsFolder(engineAssetsDir)
         AppSettings.init(appContext)
-        // online play (and its notifications) exists in debug builds only: release builds get no channels
-        if (BuildConfig.DEBUG) Notifications.channels(appContext)
+        Notifications.channels(appContext)
+        // a logout without a network could not delete the push token
+        if (AppSettings.tokens.tokens == null) PushPlatform.forget(appContext)
         org.triplea.mobile.app.forum.ForumAccount.init(appContext)
     }
 

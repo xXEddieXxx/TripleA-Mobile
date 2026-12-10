@@ -207,7 +207,7 @@ private fun fetch(server: ServerApi, id: String): GameInfoDto? =
     }
 
 /**
- * The setup of an online game in the lobby (debug builds): map, options, who plays each nation, Ready and
+ * The setup of an online game in the lobby: map, options, who plays each nation, Ready and
  * the game's chat. With [gameId] null the user picks a game first, which is created with defaults. Every
  * player on this screen switches into the game when it starts.
  */

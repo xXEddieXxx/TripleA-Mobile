@@ -50,7 +50,11 @@ class ForumTurnJob : JobService() {
 
     companion object {
         private const val TAG = "ForumTurnJob"
-        private const val JOB_ID = 4501
+        /** WorkManager (online play) numbers its jobs of this app from 0 up: out of its reach. */
+        private const val JOB_ID = Int.MAX_VALUE
+
+        /** The id of older builds, which WorkManager reaches after some weeks. */
+        private const val OLD_JOB_ID = 4501
         private const val CHANNEL = "forum_turns"
         const val ACTION_OPEN_THREAD = "org.triplea.mobile.OPEN_FORUM_THREAD"
         const val EXTRA_FORUM = "forum.site"
@@ -65,10 +69,12 @@ class ForumTurnJob : JobService() {
         fun schedule(context: Context) {
             try {
                 val scheduler = context.getSystemService(JobScheduler::class.java)
-                // a job of an older build (every 30 minutes) is planned anew with the current period
+                val service = ComponentName(context, ForumTurnJob::class.java)
+                // by now the old id may be a job of WorkManager
+                if (scheduler.getPendingJob(OLD_JOB_ID)?.service == service) scheduler.cancel(OLD_JOB_ID)
                 if (scheduler.getPendingJob(JOB_ID)?.intervalMillis == PERIOD) return
                 scheduler.schedule(
-                    JobInfo.Builder(JOB_ID, ComponentName(context, ForumTurnJob::class.java))
+                    JobInfo.Builder(JOB_ID, service)
                         .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
                         .setPeriodic(PERIOD)
                         .setPersisted(true)

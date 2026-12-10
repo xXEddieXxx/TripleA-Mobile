@@ -26,9 +26,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
-import org.triplea.mobile.app.BuildConfig
 
-/** Playing against people: the server's live games (debug builds until online play is released) and Play by Forum. */
+/** Playing against people: the server's live games and Play by Forum. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MultiplayerScreen(onOnline: () -> Unit, onPlayByForum: () -> Unit, onBack: () -> Unit) {
@@ -46,14 +45,12 @@ fun MultiplayerScreen(onOnline: () -> Unit, onPlayByForum: () -> Unit, onBack: (
             Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            if (BuildConfig.DEBUG) {
-                ModeCard(
-                    Icons.Filled.Public,
-                    "Online",
-                    "Play with others on our server",
-                    onOnline,
-                )
-            }
+            ModeCard(
+                Icons.Filled.Public,
+                "Online (Beta)",
+                "Play with others on our server. New, so expect a few rough edges.",
+                onOnline,
+            )
             ModeCard(
                 Icons.AutoMirrored.Filled.Chat,
                 "Play by Forum",

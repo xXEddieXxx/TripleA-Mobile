@@ -91,7 +91,7 @@ fun HomeScreen(
                 Text(if (saves.isEmpty()) "Load game" else "Load game (${saves.size})")
             }
             Spacer(Modifier.height(12.dp))
-            // Online (debug builds until a public server exists) and Play by Forum
+            // Online and Play by Forum
             OutlinedButton(onClick = onMultiplayer, modifier = Modifier.fillMaxWidth()) { Text("Multiplayer") }
             Spacer(Modifier.height(12.dp))
             OutlinedButton(onClick = onMapBrowser, modifier = Modifier.fillMaxWidth()) { Text("Map browser") }

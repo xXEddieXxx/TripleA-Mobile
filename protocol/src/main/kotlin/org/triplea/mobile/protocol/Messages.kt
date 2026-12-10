@@ -15,7 +15,8 @@ sealed interface ClientMessage
 @Serializable
 @SerialName("hello")
 data class Hello(val protocolVersion: Int, val engineBaseTag: String) : ClientMessage {
-    fun isCompatible(): Boolean = protocolVersion == PROTOCOL_VERSION && engineBaseTag == ENGINE_BASE_TAG
+    /** Asked by the server. A newer app than the server is refused too: the server is updated first. */
+    fun isCompatible(): Boolean = protocolVersion in MIN_PROTOCOL_VERSION..PROTOCOL_VERSION && engineBaseTag == ENGINE_BASE_TAG
 }
 
 /** The answer to an incompatible [Hello]: "please update the app". The server then closes. */

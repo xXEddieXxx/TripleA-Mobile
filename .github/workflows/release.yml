@@ -14,6 +14,7 @@ name: Release
 #   RELEASE_STORE_PASSWORD   its password
 #   RELEASE_KEY_ALIAS        the key alias
 #   RELEASE_KEY_PASSWORD     the key password
+#   GOOGLE_SERVICES_JSON_B64 optional: app/google-services.json, base64; without it there is no push
 # Create the keystore once and keep it: Android only updates an app when the new APK is signed
 # with the same key, so a lost keystore means everybody has to uninstall and reinstall.
 #   keytool -genkeypair -v -keystore release.keystore -alias triplea-mobile -keyalg RSA \
@@ -85,10 +86,22 @@ jobs:
       - name: Gradle
         uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4.4.3
 
-      - name: Engine and app tests
+      - name: Firebase config (optional secret)
+        env:
+          GOOGLE_SERVICES_JSON_B64: ${{ secrets.GOOGLE_SERVICES_JSON_B64 }}
+        run: |
+          # app/google-services.json, base64: one file that lists both apps (org.triplea.mobile and org.triplea.mobile.beta)
+          if [ -n "$GOOGLE_SERVICES_JSON_B64" ]; then
+            echo "$GOOGLE_SERVICES_JSON_B64" | base64 -d > app/google-services.json
+            grep -q '"org.triplea.mobile"' app/google-services.json || echo "::warning::GOOGLE_SERVICES_JSON_B64 has no client org.triplea.mobile: built without push"
+          else
+            echo "::warning::no GOOGLE_SERVICES_JSON_B64 secret: built without push, turns and invitations are polled every 15 minutes"
+          fi
+
+      - name: Engine, online and app tests
         run: |
           chmod +x gradlew
-          ./gradlew :engine:test :app:testDebugUnitTest --no-daemon
+          ./gradlew :engine:test :protocol:test :online:test :online-client:test :app:testDebugUnitTest --no-daemon
 
       - name: Build signed release APK
         env:

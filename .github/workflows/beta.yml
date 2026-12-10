@@ -3,7 +3,7 @@ name: Android beta build
 # Builds the beta APK (package org.triplea.mobile.beta, "TripleA Beta") on every push to
 # multiplayer-beta (and on demand) and publishes it as the rolling "beta" pre-release:
 # https://github.com/<owner>/<repo>/releases/tag/beta
-# Signing: same optional DEV_KEYSTORE_B64 secret as android.yml.
+# Signing: same optional DEV_KEYSTORE_B64 secret as android.yml. Push: optional GOOGLE_SERVICES_JSON_B64 (see release.yml).
 
 on:
   push:
@@ -52,6 +52,18 @@ jobs:
           else
             echo "no DEV_KEYSTORE_B64 secret: a fresh debug key is generated for this run"
             echo "fixed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Firebase config (optional secret)
+        env:
+          GOOGLE_SERVICES_JSON_B64: ${{ secrets.GOOGLE_SERVICES_JSON_B64 }}
+        run: |
+          # app/google-services.json, base64: one file that lists both apps (org.triplea.mobile and org.triplea.mobile.beta)
+          if [ -n "$GOOGLE_SERVICES_JSON_B64" ]; then
+            echo "$GOOGLE_SERVICES_JSON_B64" | base64 -d > app/google-services.json
+            grep -q '"org.triplea.mobile.beta"' app/google-services.json || echo "::warning::GOOGLE_SERVICES_JSON_B64 has no client org.triplea.mobile.beta: built without push"
+          else
+            echo "::warning::no GOOGLE_SERVICES_JSON_B64 secret: built without push, turns and invitations are polled every 15 minutes"
           fi
 
       - name: Engine, online and app tests

@@ -88,6 +88,8 @@ class ProtocolTest {
     @Test
     fun helloChecksProtocolVersionAndEngineTag() {
         assertThat(Hello(PROTOCOL_VERSION, ENGINE_BASE_TAG).isCompatible()).isTrue()
+        assertThat(Hello(MIN_PROTOCOL_VERSION, ENGINE_BASE_TAG).isCompatible()).isTrue()
+        assertThat(Hello(MIN_PROTOCOL_VERSION - 1, ENGINE_BASE_TAG).isCompatible()).isFalse()
         assertThat(Hello(PROTOCOL_VERSION + 1, ENGINE_BASE_TAG).isCompatible()).isFalse()
         assertThat(Hello(PROTOCOL_VERSION, "2026-01.1.1").isCompatible()).isFalse()
     }

@@ -7,6 +7,7 @@ import games.strategy.triplea.settings.ClientSetting
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import org.triplea.mobile.app.push.PushPlatform
 import org.triplea.mobile.online.client.TokenStore
 import org.triplea.mobile.protocol.TokensDto
 
@@ -70,7 +71,7 @@ data class Settings(
     val soundOther: Boolean = true,
     /** Sound era folder override ("" = what the map or the engine default says). */
     val soundTheme: String = "",
-    /** The game server for online play; only debug builds use it. */
+    /** The game server for online play; only debug builds can change it. */
     val serverUrl: String = DEFAULT_SERVER_URL,
     /** Settings shows the Developer section; turned on by seven taps on the version in About. */
     val developerOptions: Boolean = false,
@@ -216,7 +217,7 @@ object AppSettings {
 }
 
 /** The online login, in its own private preferences file "online"; tokens never go to logs. */
-class PrefsTokenStore(context: Context) : TokenStore {
+class PrefsTokenStore(private val context: Context) : TokenStore {
     private val prefs = context.getSharedPreferences("online", Context.MODE_PRIVATE)
 
     /** Bumped on every write or clear: screens and Social re-read mustRename and mutedUntil. */
@@ -244,9 +245,11 @@ class PrefsTokenStore(context: Context) : TokenStore {
             changes.value++
         }
 
+    /** Every end of a login comes through here: logout, a deleted account, a refused refresh, another server. */
     @Synchronized
     override fun clear() {
         prefs.edit { clear() }
         changes.value++
+        PushPlatform.forget(context)
     }
 }

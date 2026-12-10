@@ -15,7 +15,7 @@ import org.triplea.mobile.app.MainActivity
 import org.triplea.mobile.app.R
 import org.triplea.mobile.protocol.GameInfoDto
 
-/** The online notifications (debug builds): their channels, one notification that opens its game, and whether the app is in front. */
+/** The online notifications: their channels, one notification that opens its game, and whether the app is in front. */
 object Notifications {
     const val TURNS = "turns"
     const val BATTLE = "battle"

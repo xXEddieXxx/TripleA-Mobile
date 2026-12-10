@@ -8,6 +8,13 @@ import kotlinx.serialization.json.Json
  */
 const val PROTOCOL_VERSION = 4
 
+/**
+ * The oldest app version the server still plays with: the release and the beta app share one server, and players update late.
+ * Additions keep it: an app ignores unknown fields and drops message types it does not know. Raise it only for a change an
+ * old app cannot play with: a field removed or with a new meaning, or a new [Ask] (the old app would never answer it).
+ */
+const val MIN_PROTOCOL_VERSION = 4
+
 /** The desktop TripleA tag both engines are based on; saves only travel between equal tags. */
 const val ENGINE_BASE_TAG = "2026-10.16.15815"
 

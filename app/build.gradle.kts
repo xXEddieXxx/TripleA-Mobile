@@ -7,7 +7,7 @@ plugins {
 // own local data, updated from the rolling `beta` release.
 val beta = providers.gradleProperty("BETA").orNull == "true"
 
-// Push (debug builds) needs the Firebase config, which is never committed (.gitignore). Without it the app builds and
+// Push needs the Firebase config, which is never committed (.gitignore). Without it the app builds and
 // runs without push: PushPlatform finds no FirebaseApp and gives no token. The file must list a client for the
 // build's package (the beta has its own), else the plugin fails the build and the build goes without push.
 val googleServices = file("google-services.json")
@@ -139,9 +139,10 @@ dependencies {
 
     implementation(libs.slf4j.simple)
 
+    // push for online play
+    implementation(libs.firebase.messaging)
+
     debugImplementation(libs.compose.ui.tooling)
-    // push for online play, which only debug builds have; release builds stay free of Firebase and its permissions
-    debugImplementation(libs.firebase.messaging)
 
     testImplementation(libs.junit.jupiter)
     testImplementation(libs.org.json)

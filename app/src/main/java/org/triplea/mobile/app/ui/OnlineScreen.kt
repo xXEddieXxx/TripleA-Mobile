@@ -159,7 +159,7 @@ private const val LOCAL_NETWORK = "android.permission.ACCESS_LOCAL_NETWORK"
 internal val usernameKeyboard = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false, keyboardType = KeyboardType.Ascii)
 
 /**
- * Online play (debug builds): log in; tabs for my games, the lobby with its chat, and friends. Lobby games
+ * Online play: log in; tabs for my games, the lobby with its chat, and friends. Lobby games
  * open in the setup screen ([onOpenSetup], null for a new game).
  */
 @OptIn(ExperimentalMaterial3Api::class)

@@ -34,7 +34,7 @@ import org.triplea.mobile.protocol.Presence
 import org.triplea.mobile.protocol.ServerMessage
 
 /**
- * The logged-in user's social state (debug builds' online mode): chat per channel, friends' presence
+ * The logged-in user's social state (online play): chat per channel, friends' presence
  * a counter that bumps on every lobby change, and the open defender notices (the banner above every screen).
  * Open while the Online screen or an online game is shown.
  */

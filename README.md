@@ -86,16 +86,17 @@ in-app purchases.
    rules of that scenario.
 4. **More maps.** Open the *Map browser*, search or filter, and tap *Download*. Maps are
    downloaded straight from the TripleA map library on GitHub.
-5. **Play online.** Tap *Multiplayer* > *Play by Forum* and sign in with your forum account. Before your first
+5. **Play online.** Tap *Multiplayer* > *Online (Beta)* to play on our server: create an account, then join or open a
+   game in the lobby. Or tap *Play by Forum* and sign in with your forum account. Before your first
    forum game, register your email at the dice server (the app links to its page).
 
 There are three downloads. The **release** is the version to play: tested, signed, and updated
 every few weeks with a changelog on the
 [releases page](https://github.com/xXEddieXxx/TripleA-Mobile/releases). The **dev build** is
 rebuilt automatically from every change, so it always has the newest features but may also have
-new bugs. The **multiplayer beta** ("TripleA Beta") tests live online multiplayer
-before it reaches the release: it installs next to the normal app with its own saves and settings,
-and you sign in with your online account. There, battle losses are picked for you (cheapest units
+new bugs. The **multiplayer beta** ("TripleA Beta") gets changes to online multiplayer
+before the release does: it installs next to the normal app with its own saves and settings. Both use the same
+server, so you keep your online account and can play with everybody. In online games, battle losses are picked for you (cheapest units
 first) unless the game's creator turns *Automatic casualties* off, and a notification tells you
 whenever a decision waits for you while the app is closed. If something breaks, please
 [open an issue](https://github.com/xXEddieXxx/TripleA-Mobile/issues) and tell us which map you
@@ -103,8 +104,8 @@ played, which version (see *About*) and what happened.
 
 ## What is not in the app (yet)
 
-- No live online multiplayer and no lobby; play together on one phone, by save file or by forum.
-  Play by email is not supported either.
+- Online multiplayer is a beta, and you cannot join games of the desktop version's lobby. Play by email is not
+  supported.
 - The optional rules (technology, repairs, scramble, kamikaze, random start) got their screens
   only recently and have seen less play testing than the rest. See the
   [development notes](docs/DEVELOPMENT.md#known-gaps) for what is still missing.

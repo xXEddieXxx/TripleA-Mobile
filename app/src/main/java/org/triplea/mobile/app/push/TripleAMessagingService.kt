@@ -10,7 +10,7 @@ import org.triplea.mobile.app.online.Social
 import org.triplea.mobile.app.online.TurnCheckWorker
 
 /**
- * FCM in debug builds. In the background the system shows the server's notification itself (its tap carries the data
+ * In the background the system shows the server's notification itself (its tap carries the data
  * as extras); this service sees pushes while the app runs and new tokens.
  */
 class TripleAMessagingService : FirebaseMessagingService() {
