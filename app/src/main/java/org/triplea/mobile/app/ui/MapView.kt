@@ -61,6 +61,9 @@ import org.triplea.mobile.app.render.ImageCache
 
 private const val TILE_SIZE = 256
 
+/** Map pixels a name, PU image or flag may reach from the point the map gives it. */
+private const val PLACE_MARGIN = 256f
+
 /** What the user tapped on the map: the territory under the finger, the unit stack if any, and the map point. */
 class MapTap(val territory: String?, val stack: UnitStack?, val x: Float = 0f, val y: Float = 0f)
 
@@ -409,11 +412,13 @@ fun MapView(
 
             // 3a'. the map's own markers, as the desktop draws them: convoy, kamikaze and capitol flags, blockade, victory
             // cities, and the decorations of decorations.txt (top left at their points)
+            // a name, PU image or marker counts by its own point: maps put some far from their territory (an inset box)
+            fun inView(x: Int?, y: Int?) = x != null && y != null &&
+                x > visibleLeft - PLACE_MARGIN && x < visibleRight + PLACE_MARGIN && y > visibleTop - PLACE_MARGIN && y < visibleBottom + PLACE_MARGIN
             if (snapshot != null) {
                 for (territory in snapshot.territories) {
-                    if (territory.markers.isEmpty()) continue
-                    if (!territory.bounds.intersects(visibleLeft - 64f, visibleTop - 64f, visibleRight + 64f, visibleBottom + 64f)) continue
                     for (marker in territory.markers) {
+                        if (!inView(marker.x, marker.y)) continue
                         val bitmap = images.get(marker.imagePaths.first(), marker.imagePaths) ?: continue
                         canvas.drawBitmap(bitmap, marker.x.toFloat(), marker.y.toFloat(), paints.bitmap)
                     }
@@ -439,7 +444,9 @@ fun MapView(
                 for (territory in snapshot.territories) {
                     // sea zones have a name only when the map asks for it (showSeaZoneNames), or PUs as convoy centers
                     if (territory.isWater && !territory.drawName && territory.production <= 0) continue
-                    if (!territory.bounds.intersects(visibleLeft, visibleTop, visibleRight, visibleBottom)) continue
+                    if (!territory.bounds.intersects(visibleLeft, visibleTop, visibleRight, visibleBottom) &&
+                        !inView(territory.nameX, territory.nameY) && !inView(territory.puX, territory.puY)
+                    ) continue
                     var nameBottom = -1f
                     var nameCenterX = territory.centerX.toFloat()
                     if (showNames && territory.drawName) {
