@@ -4,7 +4,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
@@ -68,7 +70,7 @@ fun ReportDialog(username: String, target: String, chatMessageId: Long? = null, 
             }) { Text("Send report") }
         },
     ) {
-        Column(Modifier.padding(horizontal = 20.dp)) {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
             if (target == "name" || target == "status") {
                 Row {
                     listOf("name" to "Name", "status" to "Status").forEach { (value, label) ->

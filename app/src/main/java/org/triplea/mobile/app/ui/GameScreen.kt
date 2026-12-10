@@ -257,6 +257,8 @@ fun GameScreen(onQuit: () -> kotlin.Unit, onOpenForum: (GameThread) -> kotlin.Un
         return
     }
     val scope = rememberCoroutineScope()
+    // a finished game is closed too: the server counts the player of an online game as online while it stays open
+    val leaveFinished = { GameController.quit(); onQuit() }
     val status by GameController.status.collectAsState()
     val pending by GameController.pending.collectAsState()
     val battle by GameController.battle.collectAsState()
@@ -346,6 +348,8 @@ fun GameScreen(onQuit: () -> kotlin.Unit, onOpenForum: (GameThread) -> kotlin.Un
     var movePlan by remember(session) { mutableStateOf<MovePlan?>(null) }
     var unitPicker by remember(session) { mutableStateOf<UnitPickerSpec?>(null) }
     var showMenu by remember { mutableStateOf(false) }
+    // the menu shows its "Multiplayer" entries instead
+    var multiplayerMenu by remember { mutableStateOf(false) }
     var showSaveDialog by remember { mutableStateOf(false) }
     var manualPost by remember { mutableStateOf<ManualForumPost?>(null) }
     /** The question just posted to the opponent: offers to stop here until they answer. */
@@ -1180,8 +1184,47 @@ fun GameScreen(onQuit: () -> kotlin.Unit, onOpenForum: (GameThread) -> kotlin.Un
             }
         }
         Box {
-            IconButton(onClick = { showMenu = true }) { Icon(Icons.Filled.MoreVert, contentDescription = "menu") }
+            IconButton(onClick = { multiplayerMenu = false; showMenu = true }) { Icon(Icons.Filled.MoreVert, contentDescription = "menu") }
+            // what concerns the other players, online or in a forum game
+            val multiplayer: List<Pair<String, () -> kotlin.Unit>> = buildList {
+                if (session is OnlineSession) add("Players" to { if (gameInfo != null) showPlayers = true else toast("Loading players…") })
+                if (session is OnlineSession && !spectating) {
+                    add("Standing orders" to { showOrders = true })
+                    takeOverNames.forEach { name -> add("Take over $name" to { takeOverName = name }) }
+                    if (opponents.isNotEmpty()) add("Report game" to { reportGame = true })
+                }
+                GameController.forumThread?.let { thread ->
+                    add("Forum thread" to { onOpenForum(thread) })
+                    if (!GameController.watching) add("Post save to forum" to {
+                        scope.launch { manualPost = withContext(Dispatchers.Default) { GameController.manualForumPost() } }
+                    })
+                }
+            }
             DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+                @Composable
+                fun Entry(label: String, action: () -> kotlin.Unit) = DropdownMenuItem(text = { Text(label) }, onClick = { showMenu = false; action() })
+                if (multiplayerMenu) {
+                    DropdownMenuItem(
+                        text = { Text("Multiplayer", color = MaterialTheme.colorScheme.onSurfaceVariant) },
+                        leadingIcon = { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "back to the menu") },
+                        onClick = { multiplayerMenu = false },
+                    )
+                    multiplayer.forEach { (label, action) -> Entry(label, action) }
+                    // needs the seats and teams: the dialog tells what giving up does to the team
+                    if (session is OnlineSession && !spectating && onlineInfo != null && !resigned) {
+                        HorizontalDivider(Modifier.padding(vertical = 8.dp))
+                        DropdownMenuItem(
+                            text = { Text("Give up", color = MaterialTheme.colorScheme.error) },
+                            onClick = { showMenu = false; showResign = true },
+                        )
+                    }
+                    return@DropdownMenu
+                }
+                // the one used most comes first, far from the ones that end the game
+                Entry("Battle calculator") { showCalc = true }
+                Entry("Game info") { openGameInfo() }
+                Entry(if (showDetails) "Hide details panel" else "Show details panel") { showDetails = !showDetails }
+                Entry("Save game") { showSaveDialog = true }
                 // offered while the map is free in a human's own phase; while on, always, so it can be switched off
                 if (localSession != null && (editMode || EditHelper.editAllowed(pending))) {
                     DropdownMenuItem(
@@ -1190,39 +1233,22 @@ fun GameScreen(onQuit: () -> kotlin.Unit, onOpenForum: (GameThread) -> kotlin.Un
                         onClick = { showMenu = false; switchEditMode(!editMode) },
                     )
                 }
-                DropdownMenuItem(
-                    text = { Text(if (showDetails) "Hide details panel" else "Show details panel") },
-                    onClick = { showMenu = false; showDetails = !showDetails },
+                Entry("Settings") { showSettings = true }
+                // a single entry (a spectator's, a watched forum game's) needs no menu of its own
+                if (multiplayer.size == 1) multiplayer.forEach { (label, action) -> Entry(label, action) }
+                else if (multiplayer.isNotEmpty()) DropdownMenuItem(
+                    text = { Text("Multiplayer") },
+                    trailingIcon = {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            // a teammate waits to be taken over: not hidden one level down
+                            if (takeOverNames.isNotEmpty()) Badge { Text("${takeOverNames.size}") }
+                            Icon(Icons.Filled.ChevronRight, contentDescription = null)
+                        }
+                    },
+                    onClick = { multiplayerMenu = true },
                 )
-                DropdownMenuItem(text = { Text("Save game") }, onClick = { showMenu = false; showSaveDialog = true })
-                DropdownMenuItem(text = { Text("Settings") }, onClick = { showMenu = false; showSettings = true })
-                DropdownMenuItem(text = { Text("Game info") }, onClick = { showMenu = false; openGameInfo() })
-                if (session is OnlineSession) DropdownMenuItem(
-                    text = { Text("Players") },
-                    onClick = { showMenu = false; if (gameInfo != null) showPlayers = true else toast("Loading players…") },
-                )
-                if (session is OnlineSession && !spectating) {
-                    DropdownMenuItem(text = { Text("Standing orders") }, onClick = { showMenu = false; showOrders = true })
-                    takeOverNames.forEach { name ->
-                        DropdownMenuItem(text = { Text("Take over $name") }, onClick = { showMenu = false; takeOverName = name })
-                    }
-                    // needs the seats and teams: the dialog tells what giving up does to the team
-                    if (opponents.isNotEmpty()) DropdownMenuItem(text = { Text("Report game") }, onClick = { showMenu = false; reportGame = true })
-                    if (onlineInfo != null && !resigned) DropdownMenuItem(text = { Text("Give up") }, onClick = { showMenu = false; showResign = true })
-                }
-                DropdownMenuItem(text = { Text("Battle calculator") }, onClick = { showMenu = false; showCalc = true })
-                GameController.forumThread?.let { thread ->
-                    DropdownMenuItem(text = { Text("Forum thread") }, onClick = { showMenu = false; onOpenForum(thread) })
-                    if (!GameController.watching) {
-                        DropdownMenuItem(text = { Text("Post save to forum") }, onClick = {
-                            showMenu = false
-                            scope.launch {
-                                manualPost = withContext(Dispatchers.Default) { GameController.manualForumPost() }
-                            }
-                        })
-                    }
-                }
-                DropdownMenuItem(text = { Text("Quit to menu") }, onClick = { showMenu = false; showQuitDialog = true })
+                HorizontalDivider(Modifier.padding(vertical = 8.dp))
+                Entry("Quit to menu") { showQuitDialog = true }
             }
         }
     }
@@ -1596,7 +1622,7 @@ fun GameScreen(onQuit: () -> kotlin.Unit, onOpenForum: (GameThread) -> kotlin.Un
                                 else -> confirm.proceed()
                             }
                         },
-                        onQuit = onQuit,
+                        onQuit = leaveFinished,
                         movesCount = madeMoves.size,
                         onOpenDialog = { dialogHidden = false },
                         iconOnly = !landscape,
@@ -1890,7 +1916,7 @@ fun GameScreen(onQuit: () -> kotlin.Unit, onOpenForum: (GameThread) -> kotlin.Un
     messageDialog?.let { MessageDialog(it.title, it.text, it.images) { messageDialog = null } }
     var resultSeen by remember(session) { mutableStateOf(false) }
     gameOver?.takeIf { !it.replay && !resultSeen }?.let { result ->
-        ResultDialog(result, session, images, onLeave = onQuit, onStay = { resultSeen = true })
+        ResultDialog(result, session, images, onLeave = leaveFinished, onStay = { resultSeen = true })
     }
     if (showMoves) {
         MovesDialog(
@@ -2040,7 +2066,8 @@ private fun PlaceQueue(units: List<Unit>, images: ImageCache, modifier: Modifier
                     }
                 }
             }
-            Text("Tap a territory with a factory to place", style = MaterialTheme.typography.labelSmall)
+            // not "with a factory": ships, bids and new factories go elsewhere
+            Text("Tap a territory to place", style = MaterialTheme.typography.labelSmall)
         }
     }
 }

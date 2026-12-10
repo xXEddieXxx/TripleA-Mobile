@@ -223,7 +223,7 @@ class PrefsTokenStore(context: Context) : TokenStore {
     val changes = kotlinx.coroutines.flow.MutableStateFlow(0)
 
     override var tokens: TokensDto?
-        get() {
+        @Synchronized get() {
             val access = prefs.getString("accessToken", null) ?: return null
             val refresh = prefs.getString("refreshToken", null) ?: return null
             return TokensDto(
@@ -231,7 +231,7 @@ class PrefsTokenStore(context: Context) : TokenStore {
                 prefs.getBoolean("mustRename", false), prefs.getLong("mutedUntil", 0).takeIf { it > 0 },
             )
         }
-        set(value) {
+        @Synchronized set(value) {
             if (value == null) return clear()
             prefs.edit {
                 putString("accessToken", value.accessToken)
@@ -244,6 +244,7 @@ class PrefsTokenStore(context: Context) : TokenStore {
             changes.value++
         }
 
+    @Synchronized
     override fun clear() {
         prefs.edit { clear() }
         changes.value++

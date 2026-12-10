@@ -1,7 +1,9 @@
 package org.triplea.mobile.online.client
 
+import mockwebserver3.Dispatcher
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
+import mockwebserver3.RecordedRequest
 import okio.Buffer
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
@@ -144,6 +146,56 @@ class ServerApiTest {
             .isInstanceOfSatisfying(ServerException::class.java) { assertThat(it.status).isEqualTo(401) }
             .hasMessage("please log in again")
         assertThat(store.tokens).isNull()
+    }
+
+    @Test
+    fun `a login that ended or changed during the refresh is left alone`() {
+        val other = TokensDto("b1", "s1", 900, "bob")
+        // what the user does while the refresh is under way, the server's answer, and the login left afterwards
+        listOf<Triple<() -> Unit, MockResponse, TokensDto?>>(
+            Triple({ api.logout() }, json(200, tokens("a2", "r2")), null),
+            Triple({ store.tokens = other }, json(200, tokens("a2", "r2")), other),
+            Triple({ store.tokens = other }, json(401, """{"error":"Invalid refresh token"}"""), other),
+        ).forEach { (meanwhile, answer, left) ->
+            store.tokens = TokensDto("a1", "r1", 900, "alice")
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest) =
+                    if (request.url.encodedPath == "/auth/refresh") answer.also { meanwhile() } else json(401, """{"error":"expired"}""")
+            }
+
+            assertThatThrownBy { api.games() }.hasMessage("please log in again")
+            assertThat(store.tokens).isEqualTo(left)
+        }
+    }
+
+    @Test
+    fun `a logout during a password change or rename stays a logout`() {
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest) = json(200, tokens("a2", "r2")).also { api.logout() }
+        }
+
+        store.tokens = TokensDto("a1", "r1", 900, "alice")
+        assertThatThrownBy { api.changePassword("old", "new") }.hasMessage("please log in again")
+        assertThat(store.tokens).isNull()
+        store.tokens = TokensDto("a1", "r1", 900, "alice")
+        api.rename("alicia")
+        assertThat(store.tokens).isNull()
+    }
+
+    @Test
+    fun `a password change and a rename survive a refresh that brings another name`() {
+        val expired = json(401, """{"error":"expired"}""")
+        val renamed = json(200, """{"accessToken":"a2","refreshToken":"r2","expiresInSeconds":900,"username":"player-7","mustRename":true}""")
+
+        store.tokens = TokensDto("a1", "r1", 900, "alice")
+        listOf(expired, renamed, json(200, tokens("a3", "r3"))).forEach(server::enqueue)
+        api.changePassword("old", "new")
+        assertThat(store.tokens?.accessToken).isEqualTo("a3")
+
+        store.tokens = TokensDto("a1", "r1", 900, "alice")
+        listOf(expired, renamed, MockResponse.Builder().code(204).build()).forEach(server::enqueue)
+        api.rename("alicia")
+        assertThat(store.tokens).isEqualTo(TokensDto("a2", "r2", 900, "alicia"))
     }
 
     @Test

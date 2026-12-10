@@ -3,6 +3,7 @@ package org.triplea.mobile.forum;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.tuple;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -10,6 +11,7 @@ import java.io.IOException;
 import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -338,6 +340,24 @@ class NodeBbClientReadTest {
     assertThat(NodeBbClient.plainText("Moves  \rAttack")).isEqualTo("Moves\nAttack");
     assertThat(NodeBbClient.plainText("<p>a \r\n</p>b")).isEqualTo("a\n\nb");
     assertThat(NodeBbClient.turnOf("<p>no turn here</p>")).isEmpty();
+  }
+
+  @Test
+  void aPostFullOfOpenTagsIsReadAtOnce() {
+    // a '<' without its '>' stays, as before; a tag may hold a '<' and line breaks
+    assertThat(NodeBbClient.plainText("<a\nhref=\"<\">1 < 2</a> and 3 < 4 <b")).isEqualTo("1  and 3 < 4 <b");
+    final String open = "<".repeat(200_000);
+    final String pictures = "<img ".repeat(50_000);
+    assertTimeoutPreemptively(
+        Duration.ofSeconds(5),
+        () -> {
+          assertThat(NodeBbClient.plainText(open)).isEqualTo(open);
+          // the line break tag takes the only '>' away
+          assertThat(NodeBbClient.plainText(open + "<br>x")).isEqualTo(open + "\nx");
+          assertThat(NodeBbClient.picturesIn(pictures, FORUM)).isEmpty();
+          assertThat(NodeBbClient.picturesIn("<img src=\"https://a.b/c.png\">" + pictures, FORUM))
+              .containsExactly(URI.create("https://a.b/c.png"));
+        });
   }
 
   @Test

@@ -259,6 +259,16 @@ internal fun <T> CoroutineScope.runBusy(
     }
 }
 
+/**
+ * Runs [onOpenGame] for a [session] that just started. If the screen of this scope was left meanwhile, the game is closed
+ * again: nobody would see it, but the server would count the player as online in it. Any thread.
+ */
+internal fun CoroutineScope.showOnline(session: OnlineSession, onOpenGame: () -> kotlin.Unit) {
+    launch { onOpenGame() }.invokeOnCompletion { left ->
+        if (left != null && GameController.session === session) GameController.quit()
+    }
+}
+
 /** " · mino" / " · AI" for the player of [nation] in an online game; empty when the seat is open or unknown. */
 internal fun playerSuffix(info: GameInfoDto?, nation: String): String {
     val seat = info?.seats?.firstOrNull { it.nation == nation } ?: return ""

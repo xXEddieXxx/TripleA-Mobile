@@ -292,22 +292,31 @@ fun OnlineScreen(
     }
 
     fun open(id: String, spectate: Boolean = false, known: GameInfoDto? = null) = run { server ->
+        // another game's notification tapped while this one opened: that one opens instead (the pendingGame effect below)
+        fun replaced(): Boolean {
+            NavArgs.pendingGame.compareAndSet(id, null)
+            return NavArgs.pendingGame.value != null
+        }
         val game = known ?: server.game(id)
         // a lobby push (someone joined or is ready) opens the lobby setup; a game that started meanwhile opens as a game
         if (game.status == "lobby") {
-            scope.launch { onOpenSetup(id) }
+            scope.launch { if (!replaced()) onOpenSetup(id) }
             return@run
         }
         if (game.status != "running") error("This game is over")
-        if (spectate && game.visibility == "password") {
+        val session = if (spectate && game.visibility == "password") {
             forgettingUnlock(id) { GameController.startOnline(server, game, username.orEmpty(), spectate) }
         } else {
             GameController.startOnline(server, game, username.orEmpty(), spectate)
         }
-        scope.launch { onOpenGame() }
+        scope.showOnline(session) {
+            if (!replaced()) onOpenGame() else if (GameController.session === session) GameController.quit()
+        }
     }
 
     fun leave() {
+        // a notification tapped while logged out: not wanted any more, it must not interrupt a later local game
+        NavArgs.pendingGame.value = null
         Social.stop()
         onBack()
     }
@@ -340,9 +349,10 @@ fun OnlineScreen(
     }
     val pendingGame by NavArgs.pendingGame.collectAsState()
     // a tapped notification or the battle banner: opened as from the list, once logged in
-    LaunchedEffect(username, pendingGame, mustRename) {
+    LaunchedEffect(username, pendingGame, mustRename, busy) {
         val id = pendingGame ?: return@LaunchedEffect
-        if (username == null || mustRename) return@LaunchedEffect // opens after the rename
+        // opens after the rename, and after a call that still runs: open() does nothing meanwhile
+        if (username == null || mustRename || busy) return@LaunchedEffect
         NavArgs.pendingGame.value = null
         open(id)
     }
@@ -1317,7 +1327,7 @@ private fun JoinByCodeDialog(
             }
         },
     ) {
-        Column(Modifier.padding(horizontal = 20.dp)) {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
             OutlinedTextField(
                 invite,
                 { invite = it; found = null; nation = null; problem = null },

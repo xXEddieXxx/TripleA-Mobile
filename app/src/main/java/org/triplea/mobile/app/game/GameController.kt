@@ -1,5 +1,6 @@
 package org.triplea.mobile.app.game
 
+import android.net.ConnectivityManager
 import android.util.Log
 import games.strategy.engine.GameOverException
 import games.strategy.engine.data.GameData
@@ -44,9 +45,11 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
+import org.triplea.mobile.app.AppServices
 import org.triplea.mobile.app.online.OnlineSession
 import org.triplea.mobile.app.online.Social
 import org.triplea.mobile.online.client.GameConnection
+import org.triplea.mobile.online.client.LOAD_FAILED
 import org.triplea.mobile.online.client.ServerApi
 import org.triplea.mobile.protocol.GameInfoDto
 import kotlin.concurrent.thread
@@ -384,10 +387,19 @@ object GameController : HumanPlayerUiAdapter(), GameEventListener {
                     return
                 }
                 if (state == GameConnection.State.CONNECTED) questionsPaused = false
+                // the technical reason (a socket error with the server's address) is for the log, not for the player
+                if (detail != null) Log.i(TAG, "Online game $state: $detail")
+                val trouble = when {
+                    state != GameConnection.State.RECONNECTING -> null
+                    AppServices.appContext.getSystemService(ConnectivityManager::class.java).activeNetwork == null -> "No network"
+                    detail?.startsWith(LOAD_FAILED) == true -> detail.replaceFirstChar(Char::uppercase)
+                    // not "server not reachable": it may have answered, e.g. that it is restarting
+                    else -> "No connection to the server"
+                }
                 val text = when (state) {
                     GameConnection.State.CONNECTED -> null
                     GameConnection.State.CONNECTING -> "Connecting..."
-                    GameConnection.State.RECONNECTING -> "Reconnecting" + (detail?.let { ": $it" } ?: "...")
+                    GameConnection.State.RECONNECTING -> if (firstCopy.isDone) "$trouble, reconnecting..." else trouble
                     GameConnection.State.UPDATE_REQUIRED -> "Please update the app"
                     GameConnection.State.CLOSED -> "Disconnected" + (detail?.let { ": $it" } ?: "")
                 }

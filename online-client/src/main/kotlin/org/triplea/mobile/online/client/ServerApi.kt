@@ -41,6 +41,7 @@ import org.triplea.mobile.protocol.RefreshRequest
 import org.triplea.mobile.protocol.ReadyRequest
 import org.triplea.mobile.protocol.RegisterRequest
 import org.triplea.mobile.protocol.RenameRequest
+import org.triplea.mobile.protocol.SeatDto
 import org.triplea.mobile.protocol.SeatUpdateRequest
 import org.triplea.mobile.protocol.ReportRequest
 import org.triplea.mobile.protocol.ResetPasswordRequest
@@ -89,9 +90,15 @@ class ServerApi(baseUrl: String, private val tokens: TokenStore, internal val cl
     /** Battle decisions by e-mail on or off; on needs a confirmed address (400). */
     fun setNotifyByEmail(on: Boolean) = done { put("/account/notifications", NotificationsRequest.serializer(), NotificationsRequest(on)) }
 
-    /** 403 for a wrong [oldPassword]. The server revokes every token, so the new pair is stored. */
-    fun changePassword(oldPassword: String, newPassword: String): TokensDto =
-        store(authed(TokensDto.serializer()) { post("/account/password", ChangePasswordRequest.serializer(), ChangePasswordRequest(oldPassword, newPassword)) })
+    /** 403 for a wrong [oldPassword]. The server revokes every token, so the new pair is stored, unless the user logged out meanwhile (401). */
+    @Synchronized // no refresh of another thread in between: the login is told by its access token
+    fun changePassword(oldPassword: String, newPassword: String): TokensDto {
+        val (used, issued) = authed({ usedToken(it) to ProtocolJson.json.decodeFromString(TokensDto.serializer(), it.body.string()) }) {
+            post("/account/password", ChangePasswordRequest.serializer(), ChangePasswordRequest(oldPassword, newPassword))
+        }
+        if (tokens.update { if (it.accessToken == used) issued else it } != issued) throw ServerException(401, LOG_IN_AGAIN)
+        return issued.also(::rememberExpiry)
+    }
 
     fun login(username: String, password: String): TokensDto =
         store(call(post("/auth/login", LoginRequest.serializer(), LoginRequest(username, password)), TokensDto.serializer()))
@@ -99,17 +106,22 @@ class ServerApi(baseUrl: String, private val tokens: TokenStore, internal val cl
     fun logout() = tokens.clear()
 
     /** The forced rename after a moderator reset the name (v4); 400 for an invalid, 409 for a taken name. The login stays, under the new name. */
+    @Synchronized // as changePassword
     fun rename(username: String) {
-        try {
-            done { put("/account/username", RenameRequest.serializer(), RenameRequest(username)) }
+        val used = try {
+            authed(::usedToken) { put("/account/username", RenameRequest.serializer(), RenameRequest(username)) }
         } catch (e: ServerException) {
             // 403: no rename is ordered any more (done on another device); do not trap the user
             if (e.status != 403) throw e
-            tokens.tokens = tokens.tokens?.copy(mustRename = false)
+            tokens.update { it.copy(mustRename = false) }
             return
         }
-        tokens.tokens = tokens.tokens?.copy(username = username, mustRename = false)
+        // an account logged in meanwhile keeps its own name
+        tokens.update { if (it.accessToken == used) it.copy(username = username, mustRename = false) else it }
     }
+
+    /** The access token the answered request was sent with (a refreshed one after a 401). */
+    private fun usedToken(response: Response) = response.request.header("Authorization")?.removePrefix("Bearer ")
 
 
     fun games(): List<GameInfoDto> = authed(ListSerializer(GameInfoDto.serializer())) { get("/games") }
@@ -146,6 +158,10 @@ class ServerApi(baseUrl: String, private val tokens: TokenStore, internal val cl
     /** Sets Ready on all of the user's seats; the game starts (status running) once every human is ready. */
     fun ready(id: String, ready: Boolean): GameInfoDto =
         authed(GameInfoDto.serializer()) { post("/games/$id/ready", ReadyRequest.serializer(), ReadyRequest(ready)) }
+
+    /** [putSeat] for several nations in one step, e.g. a whole faction: all of [seats] or none. */
+    fun putSeats(id: String, seats: List<SeatDto>): GameInfoDto =
+        authed(GameInfoDto.serializer()) { put("/games/$id/seats", ListSerializer(SeatDto.serializer()), seats) }
 
     /** The creator sets who plays [nation] in lobby game [id] (HUMAN with a username invites a friend); every Ready is reset. */
     fun putSeat(id: String, nation: String, kind: String, username: String? = null): GameInfoDto =
@@ -275,26 +291,32 @@ class ServerApi(baseUrl: String, private val tokens: TokenStore, internal val cl
 
     /**
      * New tokens after [usedAccessToken] was refused. When another thread renewed them meanwhile,
-     * those are returned; a failed refresh logs the user out.
+     * those are returned; a failed refresh logs the user out. A login that ended or changed during the call (logout,
+     * another server URL) stays as it is: the answer belongs to the old one.
      */
     @Synchronized
     internal fun refresh(usedAccessToken: String): TokensDto {
         val current = tokens.tokens ?: throw ServerException(401, LOG_IN_AGAIN)
         if (current.accessToken != usedAccessToken) return current
-        return try {
-            store(call(post("/auth/refresh", RefreshRequest.serializer(), RefreshRequest(current.refreshToken)), TokensDto.serializer()))
+        val issued = try {
+            call(post("/auth/refresh", RefreshRequest.serializer(), RefreshRequest(current.refreshToken)), TokensDto.serializer())
         } catch (e: ServerException) {
             // only a refused refresh token logs out; a server hiccup (5xx, 429) keeps the tokens
             if (e.status !in setOf(400, 401, 403)) throw e
-            tokens.clear()
-            throw ServerException(401, LOG_IN_AGAIN)
+            null
         }
+        val stored = tokens.update { if (it.refreshToken == current.refreshToken) issued else it }
+        if (issued == null || stored != issued) throw ServerException(401, LOG_IN_AGAIN)
+        return issued.also(::rememberExpiry)
     }
 
     private fun store(issued: TokensDto): TokensDto {
         tokens.tokens = issued
+        return issued.also(::rememberExpiry)
+    }
+
+    private fun rememberExpiry(issued: TokensDto) {
         expiresAt = System.currentTimeMillis() + issued.expiresInSeconds * 1000
-        return issued
     }
 
     private fun <T> authed(serializer: KSerializer<T>, request: () -> Request.Builder): T =

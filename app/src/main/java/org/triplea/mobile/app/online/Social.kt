@@ -243,7 +243,7 @@ object Social {
             "warning", "mute" -> {
                 if (message.kind == "mute") {
                     _mutedUntil.value = message.until
-                    AppSettings.tokens.tokens?.let { AppSettings.tokens.tokens = it.copy(mutedUntil = message.until) }
+                    AppSettings.tokens.update { it.copy(mutedUntil = message.until) }
                 }
                 // a mute without an end is an unmute: the input lock goes, no dialog
                 if (message.kind == "warning" || message.until != null) _moderation.value = message

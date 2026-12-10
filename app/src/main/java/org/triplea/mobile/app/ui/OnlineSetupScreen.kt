@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -237,11 +238,11 @@ fun OnlineSetupScreen(
     var starting by remember { mutableStateOf(false) }
     var choosing by rememberSaveable { mutableStateOf(gameId == null) }
     var installed by remember { mutableStateOf<List<MobileEngine.InstalledGame>?>(null) }
-    // the nation whose seat sheet is open
-    var seatFor by remember { mutableStateOf<String?>(null) }
+    // whose seat sheet is open: its title and nations, one or a whole faction
+    var seatFor by remember { mutableStateOf<Pair<String, List<String>>?>(null) }
     var showSettings by remember { mutableStateOf(false) }
-    // a password game's free seat taken before it was unlocked: the nation; and the creator's "Password" choice
-    var passwordSeat by remember { mutableStateOf<String?>(null) }
+    // a password game's free seats taken before it was unlocked: the nations; and the creator's "Password" choice
+    var passwordSeats by remember { mutableStateOf<List<String>?>(null) }
     var settingPassword by remember { mutableStateOf(false) }
     var showMore by remember { mutableStateOf(false) }
     // the "Ready again" pill: my Ready was reset by someone else's change
@@ -278,8 +279,7 @@ fun OnlineSetupScreen(
         val server = api.getOrNull() ?: return
         starting = true
         scope.launch {
-            withContext(Dispatchers.IO) { runCatching { GameController.startOnline(server, running, me) } }
-                .onSuccess { onOpenGame() }
+            withContext(Dispatchers.IO) { runCatching { scope.showOnline(GameController.startOnline(server, running, me), onOpenGame) } }
                 .onFailure { problem = it.message ?: it.javaClass.simpleName; starting = false }
         }
     }
@@ -328,8 +328,9 @@ fun OnlineSetupScreen(
         created
     }
 
-    fun setSeat(current: GameInfoDto, nation: String, kind: String, username: String? = null) = run { server ->
-        server.putSeat(current.id, nation, kind, username)
+    fun setSeats(current: GameInfoDto, nations: List<String>, kind: String, username: String?) = run { server ->
+        if (nations.size == 1) server.putSeat(current.id, nations.single(), kind, username)
+        else server.putSeats(current.id, nations.map { SeatDto(it, kind, username) })
     }
 
     fun patch(current: GameInfoDto, update: UpdateGameRequest) = run { it.patchGame(current.id, update) }
@@ -502,37 +503,57 @@ fun OnlineSetupScreen(
             SettingsRow(current) { showSettings = true }
             current.inviteCode?.let { code -> InviteCodeRow("${current.id}:$code") }
             // nations the map hides get no row, as offline (the server seats the computer there); read from the installed game
-            val hiddenNations by produceState(emptySet<String>(), current.mapName, current.gameName, installed) {
+            val nations by produceState(MapNations(), current.mapName, current.gameName, installed) {
                 val xml = installed?.firstOrNull { sameMap(it.mapName, current.mapName) && it.gameName == current.gameName }?.xmlPath
-                value = withContext(Dispatchers.IO) {
-                    xml?.let { MobileEngine.parseGame(it).orElse(null) }?.playerList?.players?.filter { it.isHidden }?.mapTo(HashSet()) { it.name }.orEmpty()
-                }
+                value = withContext(Dispatchers.IO) { xml?.let { MobileEngine.parseGame(it).orElse(null) }?.let(::nationsOf) ?: MapNations() }
             }
-            val shownSeats = current.seats.filter { it.nation !in hiddenNations }
+            val shownSeats = current.seats.filter { it.nation !in nations.hidden }
+            // only sides of several nations: where everyone fights alone a heading per nation says nothing
+            val factions = shownSeats.groupBy { nations.factions[it.nation] }.filter { (name, seats) -> name != null && seats.size > 1 }.toSortedMap(compareBy { it })
+            val others = shownSeats - factions.values.flatten().toSet()
             val taken = shownSeats.count { it.kind != "OPEN" }
             Heading("Nations · $taken/${shownSeats.size} taken")
-            LazyColumn(Modifier.weight(1f)) {
-                items(shownSeats, key = { it.nation }) { seat ->
-                    // nothing to do: an AI's or (once it runs) an empty seat of someone else's game
-                    val tappable = !busy && (seat.username != null || (lobby && (creator || seat.kind == "OPEN")))
-                    SeatRow(seat, me, inLobby = lobby, onClick = { seatFor = seat.nation }.takeIf { tappable })
+            // nothing to do: an AI's or (once it runs) an empty seat of someone else's game
+            fun tappable(seats: List<SeatDto>) = !busy && seats.any { seat -> seat.username != null || (lobby && (creator || seat.kind == "OPEN")) }
+            // the factions come once the game is read: from the top again, else the first one's heading lands above the fold
+            LazyColumn(Modifier.weight(1f), state = remember(factions.isEmpty()) { LazyListState() }) {
+                fun nationRows(seats: List<SeatDto>) = items(seats, key = { it.nation }) { seat ->
+                    SeatRow(seat, me, inLobby = lobby, onClick = { seatFor = displayName(seat.nation) to listOf(seat.nation) }.takeIf { tappable(listOf(seat)) })
                 }
+                factions.forEach { (name, seats) ->
+                    item(key = "faction:$name") {
+                        FactionRow(displayName(name.orEmpty()), seats, me, onClick = { seatFor = displayName(name.orEmpty()) to seats.map { it.nation } }.takeIf { lobby && tappable(seats) })
+                    }
+                    nationRows(seats)
+                }
+                if (factions.isNotEmpty() && others.isNotEmpty()) item(key = "faction:") { Heading("Other nations") }
+                nationRows(others)
             }
-            // read anew from the game: someone may take the seat while its sheet is open
-            current.seats.firstOrNull { it.nation == seatFor }?.let { seat ->
+            // read anew from the game: someone may take a seat while its sheet is open
+            seatFor?.let { (title, chosen) -> title to current.seats.filter { it.nation in chosen } }?.takeIf { (_, seats) -> seats.isNotEmpty() }?.let { (title, seats) ->
+                val chosen = seats.map { it.nation }
+                val free = seats.filter { it.kind == "OPEN" }.map { it.nation }
+                val held = seats.filter { it.username == me }.map { it.nation }
+                fun named(nations: List<String>) = if (chosen.size == 1) "seat" else nations.joinToString { displayName(it) }
                 val actions: List<Pair<String, () -> kotlin.Unit>> = buildList {
-                    if (lobby && !creator && seat.kind == "OPEN") {
-                        add("Take seat" to {
-                            if (current.visibility == "password" && current.id !in unlockedGames) passwordSeat = seat.nation
-                            else run { joinOrForget(it, current, seat.nation) }
+                    if (lobby && !creator && free.isNotEmpty()) {
+                        add("Take ${named(free)}" to {
+                            if (current.visibility == "password" && current.id !in unlockedGames) passwordSeats = free
+                            else run { server -> joinFree(free) { joinOrForget(server, current, it) } }
                         })
                     }
-                    if (lobby && !creator && seat.username == me) {
-                        add("Leave seat" to { run { server -> server.leave(current.id, seat.nation); fetch(server, current.id) } })
+                    if (lobby && !creator && held.isNotEmpty()) {
+                        add("Leave ${named(held)}" to {
+                            run { server ->
+                                // 404: the creator gave that seat to someone else meanwhile, so it is left already
+                                held.forEach { nation -> try { server.leave(current.id, nation) } catch (e: ServerException) { if (e.status != 404) throw e } }
+                                fetch(server, current.id)
+                            }
+                        })
                     }
-                    seat.username?.let { name -> add("Profile of $name" to { onOpenProfile(name) }) }
+                    seats.mapNotNull { it.username }.distinct().forEach { name -> add("Profile of $name" to { onOpenProfile(name) }) }
                 }
-                SeatSheet(seat, me, current, choose = { kind: String, username: String? -> setSeat(current, seat.nation, kind, username) }.takeIf { creator && lobby }, actions) { seatFor = null }
+                SeatSheet(title, seats, me, current, choose = { kind: String, username: String? -> setSeats(current, chosen, kind, username) }.takeIf { creator && lobby }, actions) { seatFor = null }
             }
             if (showSettings) {
                 SettingsSheet(
@@ -543,13 +564,13 @@ fun OnlineSetupScreen(
                     onMore = { showSettings = false; showMore = true },
                 ) { showSettings = false }
             }
-            passwordSeat?.let { nation ->
-                GamePasswordDialog("Password for ${current.gameName}", "Join", checkLength = false, onDismiss = { passwordSeat = null }) { password ->
-                    passwordSeat = null
+            passwordSeats?.let { free ->
+                GamePasswordDialog("Password for ${current.gameName}", "Join", checkLength = false, onDismiss = { passwordSeats = null }) { password ->
+                    passwordSeats = null
                     run { server ->
                         server.unlock(current.id, password)
                         unlockedGames += current.id
-                        server.join(current.id, nation)
+                        joinFree(free) { server.join(current.id, it) }
                     }
                 }
             }
@@ -803,6 +824,53 @@ private fun MapHero(
     }
 }
 
+/** [join]s every seat of [nations]; one that someone else took meanwhile (409) is left out, an error only if none was left. */
+private fun joinFree(nations: List<String>, join: (String) -> GameInfoDto): GameInfoDto {
+    var taken: ServerException? = null
+    val joined = nations.mapNotNull { nation ->
+        try {
+            join(nation)
+        } catch (e: ServerException) {
+            if (e.status != 409) throw e
+            taken = e
+            null
+        }
+    }
+    return joined.lastOrNull() ?: throw checkNotNull(taken)
+}
+
+/** What the installed game says about its nations: the [hidden] ones and each one's faction (Axis, Allies), as the server's teams. */
+private class MapNations(val hidden: Set<String> = emptySet(), val factions: Map<String, String?> = emptyMap())
+
+private fun nationsOf(data: GameData) = MapNations(
+    data.playerList.players.filter { it.isHidden }.mapTo(HashSet()) { it.name },
+    data.playerList.players.associate { it.name to data.allianceTracker.getAlliancesPlayerIsIn(it).minOrNull() },
+)
+
+/** A faction above its nations: who plays it as a whole, else how many of its seats are free; a tap sets or takes them all. */
+@Composable
+private fun FactionRow(name: String, seats: List<SeatDto>, me: String, onClick: (() -> kotlin.Unit)?) {
+    val free = seats.count { it.kind == "OPEN" }
+    val holders = seats.map { holderText(it, me) }.distinct()
+    Surface(
+        onClick = onClick ?: {},
+        enabled = onClick != null,
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 2.dp),
+    ) {
+        Row(Modifier.heightIn(min = 48.dp).padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(name, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                if (free in 1 until seats.size) "$free of ${seats.size} free" else if (free > 0) "All ${seats.size} free" else holders.joinToString(),
+                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.End,
+                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
+            )
+            if (onClick != null) Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
 /** Who holds [seat], under the nation's name. */
 private fun holderText(seat: SeatDto, me: String) = when {
     seat.kind == "OPEN" -> "Anyone can take it"
@@ -842,13 +910,14 @@ private fun SeatRow(seat: SeatDto, me: String, inLobby: Boolean, onClick: (() ->
 }
 
 /**
- * Who plays a nation. The creator picks with [choose] (seat kind, username): themselves, a friend, nobody yet or a
- * computer player; [actions] are what else the user can do with this seat.
+ * Who plays [title], a nation or a faction with all its [seats]. The creator picks with [choose] (seat kind, username):
+ * themselves, a friend, nobody yet or a computer player; [actions] are what else the user can do with these seats.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SeatSheet(
-    seat: SeatDto,
+    title: String,
+    seats: List<SeatDto>,
     me: String,
     game: GameInfoDto,
     choose: ((String, String?) -> kotlin.Unit)?,
@@ -857,36 +926,48 @@ private fun SeatSheet(
 ) {
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, bottom = 24.dp)) {
+            // who has them all now, null when they differ
+            val now = seats.map { it.kind to it.username }.distinct().singleOrNull()
+            val faction = seats.size > 1
             Row(Modifier.padding(start = 4.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                NationFlag(AppServices.engineImages, seat.nation, 44.dp)
-                Column(Modifier.padding(start = 12.dp)) {
-                    Text(displayName(seat.nation), style = MaterialTheme.typography.titleLarge)
+                if (!faction) seats.forEach { NationFlag(AppServices.engineImages, it.nation, 44.dp) }
+                Column(Modifier.padding(start = if (faction) 0.dp else 12.dp)) {
+                    Text(title, style = MaterialTheme.typography.titleLarge)
                     Text(
-                        if (choose != null) "Who plays this nation?" else holderText(seat, me),
+                        when {
+                            faction -> seats.joinToString { displayName(it.nation) }
+                            choose != null -> "Who plays this nation?"
+                            else -> holderText(seats.first(), me)
+                        },
                         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    // a whole faction goes to the one picked, also the seats others took
+                    val replaced = seats.mapNotNull { it.username }.filter { it != me }.distinct()
+                    if (faction && choose != null && now == null && replaced.isNotEmpty()) {
+                        Text("Your choice also replaces ${replaced.joinToString()}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+                    }
                 }
             }
             if (choose != null) {
                 fun pick(kind: String, username: String? = null) {
                     onDismiss()
                     // the same again would only reset everyone's Ready
-                    if (kind != seat.kind || username != seat.username) choose(kind, username)
+                    if (now != kind to username) choose(kind, username)
                 }
-                PlayerChoice({ Initial(me, 36.dp) }, "Me", me, seat.username == me, null) { pick("HUMAN", me) }
-                InviteChoices(seat, game) { pick("HUMAN", it) }
+                PlayerChoice({ Initial(me, 36.dp) }, "Me", me, now?.second == me, null) { pick("HUMAN", me) }
+                InviteChoices(now?.second, game) { pick("HUMAN", it) }
                 PlayerChoice(
                     {
                         Box(Modifier.size(36.dp).background(FREE_SEAT, CircleShape), contentAlignment = Alignment.Center) {
                             Icon(Icons.Filled.Add, contentDescription = null, tint = Color.White)
                         }
                     },
-                    "Leave free", "Anyone who can join may take it", seat.kind == "OPEN", null,
+                    "Leave free", "Anyone who can join may take it", now?.first == "OPEN", null,
                 ) { pick("OPEN") }
                 Heading("Computer")
                 Row(Modifier.padding(top = 4.dp, bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     computerSeats.filter { it.first != "HARD_AI" }.forEach { (kind, label) ->
-                        val selected = seat.kind == kind
+                        val selected = now?.first == kind
                         OutlinedButton(
                             onClick = { pick(kind) },
                             shape = RoundedCornerShape(12.dp),
@@ -980,9 +1061,9 @@ internal fun ChatBar(channel: String, me: String, onOpenProfile: (String) -> kot
 
 private val CHAT_HEIGHT = 240.dp
 
-/** The creator's accepted friends, those online first; picking one gives them [seat]: an invitation unless they are in [game] already. */
+/** The creator's accepted friends, those online first; [current] is picked now; picking one invites them unless they are in [game] already. */
 @Composable
-private fun ColumnScope.InviteChoices(seat: SeatDto, game: GameInfoDto, onInvite: (String) -> kotlin.Unit) {
+private fun ColumnScope.InviteChoices(current: String?, game: GameInfoDto, onInvite: (String) -> kotlin.Unit) {
     // fetched on every open, so friends accepted since the Online screen's last load are offered too
     val friends = rememberFriendChannels(refresh = true)
     val presence by Social.presence.collectAsState()
@@ -995,7 +1076,7 @@ private fun ColumnScope.InviteChoices(seat: SeatDto, game: GameInfoDto, onInvite
         channels == null -> CircularProgressIndicator(Modifier.padding(8.dp).align(Alignment.CenterHorizontally))
         else -> channels.keys.sortedWith(compareBy({ !online(it) }, { it.lowercase() })).forEach { name ->
             val inGame = game.seats.any { it.username == name }
-            PlayerChoice({ Initial(name, 36.dp) }, name, if (online(name)) "Online" else "Offline", seat.username == name, if (inGame) null else "Invite") { onInvite(name) }
+            PlayerChoice({ Initial(name, 36.dp) }, name, if (online(name)) "Online" else "Offline", current == name, if (inGame) null else "Invite") { onInvite(name) }
         }
     }
 }

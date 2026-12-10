@@ -576,7 +576,7 @@ public final class NodeBbClient {
 
   /** The pictures of a post's HTML, by https only; the forum's emoji stay text-sized, so out. */
   public static List<URI> picturesIn(final String html, final URI forum) {
-    final Matcher tags = PICTURE.matcher(html);
+    final Matcher tags = PICTURE.matcher(html.substring(0, endOfTags(html)));
     final List<URI> pictures = new ArrayList<>();
     while (tags.find()) {
       final String tag = tags.group();
@@ -640,12 +640,22 @@ public final class NodeBbClient {
     return turn.find() ? turn.group(1).strip() + ", round " + turn.group(2) : "";
   }
 
+  /**
+   * Where the last tag of [html] ends. Regexes for whole tags ("<[^>]*>") search only up to here: behind it nothing
+   * matches, and every '<' there would scan to the end of the text, which takes minutes for a post full of them.
+   */
+  private static int endOfTags(final String html) {
+    return html.lastIndexOf('>') + 1;
+  }
+
   /** The text of a post's HTML: its paragraphs and lines kept, its tags and entities gone. */
   static String plainText(final String html) {
-    final String lines =
+    final String broken =
         html.replaceAll("(?i)<br\\s*/?>", "\n")
-            .replaceAll("(?i)</(p|h[1-6]|li|div|blockquote|pre|tr)>", "\n")
-            .replaceAll("<[^>]*>", "");
+            .replaceAll("(?i)</(p|h[1-6]|li|div|blockquote|pre|tr)>", "\n");
+    // only now: the tags replaced above took their '>' with them
+    final int end = endOfTags(broken);
+    final String lines = broken.substring(0, end).replaceAll("<[^>]*>", "") + broken.substring(end);
     return stripLineEnds(
             StringEscapeUtils.unescapeHtml4(lines)
                 .replace(NO_BREAK_SPACE, ' ')

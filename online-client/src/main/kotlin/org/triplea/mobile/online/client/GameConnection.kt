@@ -56,6 +56,9 @@ import org.triplea.mobile.protocol.UpdateRequired
 import org.triplea.mobile.protocol.Watch
 import org.triplea.mobile.protocol.WatchRefused
 
+/** How the detail of a RECONNECTING starts when the game's save could not be downloaded or loaded; the server's reason, if any, follows. */
+const val LOAD_FAILED = "could not load the game"
+
 /**
  * The device's live link to one server game. It keeps a copy of the game in sync with the server's
  * saves and answers the server's questions through [ui], one at a time on its "question runner"
@@ -85,7 +88,7 @@ class GameConnection(
 
         /**
          * On any background thread. [detail] says why for RECONNECTING and CLOSED; a save that could
-         * not be downloaded or loaded is RECONNECTING with "could not load the game: ...".
+         * not be downloaded or loaded is RECONNECTING with [LOAD_FAILED]. May be technical (a socket error).
          */
         fun connectionState(state: State, detail: String?)
 
@@ -239,7 +242,8 @@ class GameConnection(
     private fun retryLater(reason: String?, expiredToken: String? = null) {
         // paused: resume() connects; no RECONNECTING, which would end a start that waits for its first copy
         if (closed || paused) return
-        listener.connectionState(State.RECONNECTING, reason)
+        // an expired access token is no trouble to report (it would end a start too), unless renewing it does not help
+        if (expiredToken == null || failures.get() > 0) listener.connectionState(State.RECONNECTING, reason)
         try {
             retry = reconnects.schedule({ connect(expiredToken) }, backoff(failures.getAndIncrement()), TimeUnit.SECONDS)
         } catch (e: RejectedExecutionException) {
@@ -413,7 +417,8 @@ class GameConnection(
             loaded
         } catch (e: Exception) {
             log.warn("Could not load game {}", gameId, e)
-            link.dropped(ws, "could not load the game: ${e.message ?: e.javaClass.simpleName}", null)
+            // only the server's own words are for the player; the log above has every other reason
+            link.dropped(ws, LOAD_FAILED + if (e is ServerException) ": ${e.message}" else "", null)
             ws.cancel()
             null
         }

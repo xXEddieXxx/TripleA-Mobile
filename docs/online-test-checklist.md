@@ -61,7 +61,7 @@ In the mobile repo build the debug APK once: `./gradlew :app:assembleDebug`.
 1. While it is your turn, cut the device's network: on the emulator
    `$ADB -s <serial> shell svc wifi disable; $ADB -s <serial> shell svc data disable`, on the
    phone airplane mode.
-2. Expected: a red "Reconnecting: ..." banner, and the open question (Undo/Done) disappears.
+2. Expected: a red "No network, reconnecting..." banner, and the open question (Undo/Done) disappears.
 3. Turn the network back on (`svc wifi enable; svc data enable`).
 4. Expected: the banner goes away and the same question is back with the same state; the turn
    plays on. A move made before the drop is still there.
@@ -136,10 +136,10 @@ alice's token (login as in section 5).
    "Spectators", nothing about AI or resigning; Rated needs no pace. After Ready the cards read
    "Your turn · <pace>" and show no running time; the game has no clock bar or timer.
 3. Take over: bob leaves a question open for 72 h (in the server DB: `update waiting set since = since - 259200000 where ...`, 72 h; the app refetches
-   every 10 min, or reopen the game); in alice's game menu "Take over bob" appears (not before). Confirm: bob's seats are alice's
+   every 10 min, or reopen the game); in alice's game menu under Multiplayer "Take over bob" appears (not before). Confirm: bob's seats are alice's
    and bob counts as resigned. Too early (403) or not running (409) show the server's message in the
    dialog.
-4. Menu > Standing orders: defender mode "Standing", casualties "Cheapest first", Save; open it
+4. Menu > Multiplayer > Standing orders: defender mode "Standing", casualties "Cheapest first", Save; open it
    again, the values are kept. When the Italian AI attacks, no casualty dialog appears on the phone.
 5. Turn notification: quit to the Online screen, then menu > "Check turns now" while a question of
    alice waits: a notification "Your turn: Minimap" appears; tapping it opens the app. Repeating it

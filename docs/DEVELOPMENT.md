@@ -118,7 +118,7 @@ and round-trips a save game.
   missing-map download; each save asks Watch or Join: Watch is `GameController.watchSave`, a
   session whose game loop is never started, so nothing is asked, rolled or posted),
   `ForumTurnSheet` (end-turn review: Keep playing or Send; the same dialog posts the game as it
-  stands from the game menu's "Post save to forum", desktop's "Manual Gamesave Post" with the
+  stands from the game menu's Multiplayer > "Post save to forum", desktop's "Manual Gamesave Post" with the
   turn so far, not marking the turn posted; "Ask opponent" in every must-answer dialog and in the
   battle window footer opens it with the question quoted and a screenshot (`ForumScreenshot`,
   PixelCopy of the game window) attached, then offers to stop until the answer; the save is taken
@@ -405,7 +405,7 @@ the game; a human seat on a phone is played through JSON messages (`protocol/`):
   "Spectators"; "AI takes over" and "Resign after missed turns" are gone, and Rated needs no pace. The
   cards show "Your turn · Live" (the pace when set), never a running time. A teammate (same team, not
   resigned) whose oldest open question waits 72 h or more (`GameInfoDto.waitingSince`, username to
-  epoch ms) gets a "Take over <name>" entry in the game menu (`takeOverNames` in `GameScreen.kt`) with a
+  epoch ms) gets a "Take over <name>" entry in the game menu under Multiplayer (`takeOverNames` in `GameScreen.kt`) with a
   confirm dialog (`TakeOverDialog`): `ServerApi.takeOver` = `POST /games/{id}/take-over`, 403 not allowed or
   too early, 409 not running; the server moves all of the player's seats and counts them as resigned. The
   server sends no `Clock` any more and `/vacation` and `/back` are no-ops, so the app has no vacation, "I'm
@@ -593,7 +593,8 @@ the game; a human seat on a phone is played through JSON messages (`protocol/`):
     `PickerButton`), Ready / Leave / Delete and a chat bar for `game:<id>` (last message, a count
     of messages that came since the screen opened, unfolds in place). The creator's dropdown: own
     name, Free, "Invite friend…" (accepted friends), the AIs, Does nothing (`PUT
-    /games/{id}/seats/{nation}`, one seat, so a join that happened meanwhile is kept); options go through `PATCH /games/{id}`. Others take a free seat ("Take
+    /games/{id}/seats/{nation}`, one seat, so a join that happened meanwhile is kept; a whole faction, the
+    nations' alliances of the installed game, goes through `PUT /games/{id}/seats`, all or none); options go through `PATCH /games/{id}`. Others take a free seat ("Take
     seat"), give their own back ("Free") and toggle Ready. The creator's Ready is "Start game": disabled as "Waiting for
     players" until every other human seat is held and ready (server 409 "Waiting for the other players"); the server pushes
     `lobby_join` / `lobby_ready` to the creator and `game_start` to the others, and a tap opens the lobby setup (status
@@ -607,7 +608,7 @@ the game; a human seat on a phone is played through JSON messages (`protocol/`):
     lobby (sent as `options`, only the values that differ from the game's defaults; Apply waits for the map), everyone
     else sees them read-only. "More" holds "Automatic casualties" (#47, on by default), "Abandoned after 30 days" and
     "Spectators". The creator's own seat is not ready by itself; their Ready is "Start game" (#46). In a running game
-    the game menu has "Players" (every nation with its player, online dot, AI, resigned, waiting since) and the status
+    the game menu's Multiplayer has "Players" (every nation with its player, online dot, AI, resigned, waiting since) and the status
     line shows "Nation · player" (#50). The Online screen's top bar shows the active players (seen within the last hour)
     with a count; a tap opens the list with "Add friend" and "Profile" (#52, `GET /players/active`). While `mapReady` is false it shows "Map
     is loading on the server…" and Ready is disabled (the server answers 409); an aborted game
@@ -676,7 +677,7 @@ the game; a human seat on a phone is played through JSON messages (`protocol/`):
     affected.
   - **Teams, giving up and games against the AI:** at the start the server stores each seat's team (its
     alliance, `SeatDto.team`) and marks the game `vsAi` when all humans share one team. A player leaves by
-    "Give up" in the game menu (`POST /games/{id}/resign`, `ResignDialog` in `OnlinePanels.kt` says what
+    "Give up" in the game menu under Multiplayer (`POST /games/{id}/resign`, `ResignDialog` in `OnlinePanels.kt` says what
     happens to the team first), by being abandoned (30 days with an open question, if the option is on), by a teammate's take-over,
     or by deleting the account; the AI then plays their nations for good. No game
     goes on with AI players only: once one team has players left it wins, once none is left the game
