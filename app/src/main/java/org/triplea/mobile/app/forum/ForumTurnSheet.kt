@@ -22,6 +22,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -43,6 +44,7 @@ import java.nio.file.Path
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.triplea.mobile.app.NavArgs
 import org.triplea.mobile.app.game.DiceFailedRequest
 import org.triplea.mobile.app.game.ForumTurnRequest
 import org.triplea.mobile.app.game.GameController
@@ -132,6 +134,10 @@ private fun ForumPostDialog(
     startPicture: Path? = null,
     secondary: @Composable (enabled: Boolean) -> Unit,
 ) {
+    DisposableEffect(Unit) {
+        NavArgs.forumPostOpen.value = true
+        onDispose { NavArgs.forumPostOpen.value = false }
+    }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var message by remember(key) { mutableStateOf(TextFieldValue(initialMessage, TextRange(initialMessage.length))) }

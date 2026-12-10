@@ -44,7 +44,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import org.triplea.mobile.app.game.GameController
-import org.triplea.mobile.app.game.LocalSession
 import org.triplea.mobile.app.online.OnlineSession
 import java.nio.file.Path
 import org.triplea.mobile.app.ui.GameScreen
@@ -97,6 +96,12 @@ object NavArgs {
 
     /** The forum thread a tapped "your turn" notification opens. */
     val pendingThread = MutableStateFlow<NodeBbClient.GameThread?>(null)
+
+    /**
+     * A turn or save is being written up or sent to the forum: no other screen may open by itself. Leaving would lose the
+     * comment, and a send under way would finish unseen, so the turn could be posted twice.
+     */
+    val forumPostOpen = MutableStateFlow(false)
 }
 
 class MainActivity : ComponentActivity() {
@@ -202,22 +207,22 @@ private fun TripleATheme(content: @Composable () -> Unit) {
 private fun AppNavigation() {
     val navController = rememberNavController()
     val pendingImport by NavArgs.pendingImport.collectAsState()
-    LaunchedEffect(pendingImport) {
-        if (pendingImport != null) navController.navigate("load") { launchSingleTop = true }
+    val forumPostOpen by NavArgs.forumPostOpen.collectAsState()
+    LaunchedEffect(pendingImport, forumPostOpen) {
+        if (pendingImport != null && !forumPostOpen) navController.navigate("load") { launchSingleTop = true }
     }
     val pendingThread by NavArgs.pendingThread.collectAsState()
-    LaunchedEffect(pendingThread) {
+    LaunchedEffect(pendingThread, forumPostOpen) {
         val thread = pendingThread ?: return@LaunchedEffect
-        // not into a running game: its forum turn would be lost; the notification just brings the app up
-        val route = navController.currentDestination?.route
-        if (route != "game") {
-            NavArgs.forumThread = thread
-            navController.navigate("forum/thread")
-        } else if (GameController.watching) {
+        if (forumPostOpen) return@LaunchedEffect
+        NavArgs.forumThread = thread
+        if (navController.currentDestination?.route == "game" && GameController.watching) {
             // a save only looked at has nothing to lose: it goes, with the thread it came from, so Back leads home
-            NavArgs.forumThread = thread
             navController.navigate("forum/thread") { popUpTo("home") }
             GameController.quit()
+        } else {
+            // on top of a running game, as its menu's "Forum thread" does: Back leads to the game, and opening another asks
+            navController.navigate("forum/thread")
         }
         NavArgs.pendingThread.value = null
     }
@@ -225,9 +230,10 @@ private fun AppNavigation() {
     val currentRoute = navController.currentBackStackEntryAsState().value?.destination?.route
     // a running local game is never quit silently: the player confirms first (see the dialog below)
     val gameOver by GameController.gameOver.collectAsState()
-    // a replay, a finished game, an online game and a forum save only looked at never ask. session and watching are
-    // plain fields, not Compose state: right here because a session starts before the game route is shown
-    val localRunning = currentRoute == "game" && GameController.session is LocalSession && !GameController.watching && gameOver == null
+    // on any screen: the game also runs under its forum thread or the load screen. session and watching are plain fields,
+    // not Compose state: right here because a session starts and ends before the route changes, which recomposes this;
+    // gameOver is read as state for the end of the game
+    val localRunning = gameOver == null && GameController.localGameRunning
     LaunchedEffect(pendingGame, localRunning) {
         if (pendingGame == null || localRunning) return@LaunchedEffect
         // the online game already shown: nothing to open, no reconnect
@@ -252,8 +258,8 @@ private fun AppNavigation() {
         AlertDialog(
             onDismissRequest = { NavArgs.pendingGame.value = null },
             title = { Text("Leave this game to decide?") },
-            // the same switch GameScreen's autosave follows
-            text = { Text(if (AppSettings.current.autosaveEachRound) "It is saved automatically." else "Unsaved progress is lost.") },
+            // the autosave is from the start of the round
+            text = { Text("What you did since the last save is lost.") },
             confirmButton = {
                 TextButton(onClick = {
                     // navigate first: GameScreen's onQuit acts only while the game route is shown

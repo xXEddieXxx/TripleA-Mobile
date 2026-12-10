@@ -251,6 +251,19 @@ fun ConfirmDialog(request: ConfirmRequest) {
     }
 }
 
+/** Asked before another game replaces the running one ([GameController.localGameRunning]); null [onLeave]: nothing to ask. */
+@Composable
+internal fun LeaveRunningGameDialog(onLeave: (() -> kotlin.Unit)?, onDismiss: () -> kotlin.Unit) {
+    if (onLeave == null) return
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Leave your running game?") },
+        text = { Text("This game takes its place. What you did there since the last save is lost.") },
+        confirmButton = { TextButton(onClick = { onDismiss(); onLeave() }) { Text("Leave") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Stay") } },
+    )
+}
+
 /**
  * The purchase screen: a full screen list of everything the player can build, grouped by land,
  * air and sea, with the remaining budget always visible. Rows expand to show the unit's abilities.

@@ -101,6 +101,9 @@ fun SetupScreen(
     var error by remember { mutableStateOf<String?>(null) }
     val kinds = remember { mutableStateMapOf<String, PlayerKind>() }
     var showOptions by remember { mutableStateOf(false) }
+    /** The start, waiting for the player to give up the running game. */
+    var confirmLeave by remember { mutableStateOf<(() -> Unit)?>(null) }
+    LeaveRunningGameDialog(confirmLeave) { confirmLeave = null }
 
     LaunchedEffect(saveFile) {
         loading = true
@@ -310,22 +313,27 @@ fun SetupScreen(
                             error = ThreadHeldBack().message
                             return@Button
                         }
-                        loading = true
-                        scope.launch {
-                            val ok = withContext(Dispatchers.IO) {
-                                runCatching {
-                                    // a thread opened by an earlier Start is reused, never opened twice
-                                    val thread = if (forumGame) {
-                                        prepareForumGame(data, forumThread ?: existingThread ?: createdThread, threadTitle, firstPost, myEmail.trim(), others)
-                                            .also { createdThread = it }
-                                    } else null
-                                    GameController.startSession(data, kinds.toMap(), fromSave = saveFile != null, forumThread = thread)
-                                }.onFailure { if (it is ThreadHeldBack) threadHeldBack = true }
+                        val start = {
+                            loading = true
+                            scope.launch {
+                                val ok = withContext(Dispatchers.IO) {
+                                    runCatching {
+                                        // a thread opened by an earlier Start is reused, never opened twice
+                                        val thread = if (forumGame) {
+                                            prepareForumGame(data, forumThread ?: existingThread ?: createdThread, threadTitle, firstPost, myEmail.trim(), others)
+                                                .also { createdThread = it }
+                                        } else null
+                                        GameController.startSession(data, kinds.toMap(), fromSave = saveFile != null, forumThread = thread)
+                                    }.onFailure { if (it is ThreadHeldBack) threadHeldBack = true }
+                                }
+                                loading = false
+                                ok.onSuccess { onGameStarted() }
+                                    .onFailure { error = it.message ?: it.toString() }
                             }
-                            loading = false
-                            ok.onSuccess { onGameStarted() }
-                                .onFailure { error = it.message ?: it.toString() }
+                            Unit
                         }
+                        // this screen opens over a running game too: from its forum thread, or with a save from another app
+                        if (GameController.localGameRunning) confirmLeave = start else start()
                     },
                 ) { Text("Start") }
             }

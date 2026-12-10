@@ -98,6 +98,7 @@ import org.triplea.mobile.app.maps.DownloadState
 import org.triplea.mobile.app.maps.ListingState
 import org.triplea.mobile.app.maps.MapDownloadManager
 import org.triplea.mobile.app.maps.MapEntry
+import org.triplea.mobile.app.ui.LeaveRunningGameDialog
 import org.triplea.mobile.app.ui.SaveEntry
 import org.triplea.mobile.app.ui.readSaves
 import org.triplea.mobile.forum.NodeBbClient
@@ -141,6 +142,8 @@ fun ForumThreadScreen(
     /** The downloaded save waiting for its map, and whether it is to be watched. */
     var pendingSave by remember { mutableStateOf<Pair<Path, Boolean>?>(null) }
     var chooseSave by remember { mutableStateOf<SaveGame?>(null) }
+    /** Watching a save, waiting for the player to give up the running game. */
+    var confirmLeave by remember { mutableStateOf<(() -> Unit)?>(null) }
     val listState = rememberLazyListState()
     val me by ForumAccount.player(thread.forum()).collectAsState()
     // the newest post seen before this visit; posts after it are marked new (never on a first visit)
@@ -290,6 +293,7 @@ fun ForumThreadScreen(
             .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it else report("Could not look for the save", it) }
     }
 
+    LeaveRunningGameDialog(confirmLeave) { confirmLeave = null }
     chooseSave?.let { save ->
         AlertDialog(
             onDismissRequest = { chooseSave = null },
@@ -299,7 +303,12 @@ fun ForumThreadScreen(
                 Button(onClick = { chooseSave = null; openSave(save, watch = false) }) { Text("Join and play") }
             },
             dismissButton = {
-                TextButton(onClick = { chooseSave = null; openSave(save, watch = true) }) { Text("Watch") }
+                TextButton(onClick = {
+                    chooseSave = null
+                    val watch = { openSave(save, watch = true); Unit }
+                    // joining asks in the setup; watching replaces a running game at once
+                    if (GameController.localGameRunning) confirmLeave = watch else watch()
+                }) { Text("Watch") }
             },
         )
     }

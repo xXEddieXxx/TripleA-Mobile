@@ -189,6 +189,12 @@ object GameController : HumanPlayerUiAdapter(), GameEventListener {
 
     val gameData: GameData? get() = session?.gameData
 
+    /**
+     * A game on this device that starting another one would end for good: never without asking. Not so a replay, a finished
+     * game, an online game (the server has it) and a forum save only looked at.
+     */
+    val localGameRunning: Boolean get() = session is LocalSession && !watching && _gameOver.value == null
+
     private val _pending = MutableStateFlow<UiRequest<*>?>(null)
     val pending = _pending.asStateFlow()
 
@@ -460,7 +466,12 @@ object GameController : HumanPlayerUiAdapter(), GameEventListener {
     fun saveGame(file: Path) {
         val current = session ?: return
         current.saveGame(file)
-        // a small sidecar so the load screen can show round, nation and game without opening the save
+        writeStatusInfo(file)
+    }
+
+    /** A small sidecar so the load screen can show round, nation and game without opening the save. */
+    private fun writeStatusInfo(file: Path) {
+        val current = session ?: return
         runCatching {
             val status = _status.value
             val info = listOf(
@@ -638,12 +649,14 @@ object GameController : HumanPlayerUiAdapter(), GameEventListener {
 
     /**
      * Gives up sending for now: the turn's save is written again unmarked, so opening it later
-     * (load screen) shows the review again. Call from a background thread.
+     * (load screen) shows the review again. Throws when it cannot be saved: the file still says posted
+     * then, and leaving the game would lose the turn. Call from a background thread.
      */
     fun unsendForumTurn(request: ForumTurnRequest) {
+        val file = forumTurnFile(request)
         markPosted(false)
-        saveGame(forumTurnFile(request))
-        ForumSaves.recordUnsent(forumTurnFile(request), request.thread)
+        saveFresh(file)
+        ForumSaves.recordUnsent(file, request.thread)
     }
 
     /**
@@ -672,12 +685,16 @@ object GameController : HumanPlayerUiAdapter(), GameEventListener {
 
     /**
      * Saves to the file or throws: the engine only logs a save it could not make (the game busy for
-     * 12 s), and an older file of the name would then be posted as if it were this one.
+     * 12 s), and an older file of the name would then be posted as if it were this one. The older file
+     * stays until the new one is complete.
      */
     private fun saveFresh(file: Path) {
-        java.nio.file.Files.deleteIfExists(file)
-        saveGame(file)
-        check(java.nio.file.Files.exists(file)) { "The game could not be saved just now; try again." }
+        val fresh = file.resolveSibling("${file.fileName}.new")
+        java.nio.file.Files.deleteIfExists(fresh)
+        session?.saveGame(fresh)
+        check(java.nio.file.Files.exists(fresh)) { "The game could not be saved just now; try again." }
+        java.nio.file.Files.move(fresh, file, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        writeStatusInfo(file)
     }
 
     private fun forumTurnFile(request: ForumTurnRequest): Path = MobileEngine.getSaveGamesFolder()
