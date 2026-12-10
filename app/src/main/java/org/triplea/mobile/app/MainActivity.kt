@@ -109,8 +109,10 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        // a recreate (rotation) must not replay the launch intent
-        if (savedInstanceState == null) takeIntent(intent)
+        // a recreate must not replay the launch intent (the same save imported, the same thread opened again), nor must a
+        // start from the recent apps, which brings the intent of days ago back
+        val fromRecents = intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
+        if (savedInstanceState == null && !fromRecents) takeIntent(intent)
         setContent {
             TripleATheme {
                 Surface {
@@ -164,11 +166,9 @@ class MainActivity : ComponentActivity() {
         }
         Log.i("Import", "intent action=${intent?.action} type=${intent?.type} data=${intent?.data} stream=$uri")
         if (uri != null) NavArgs.pendingImport.value = uri
-        // only a server game id, and only where online play exists (debug); anything else an app could put here is ignored
-        if (BuildConfig.DEBUG) {
-            intent?.getStringExtra(EXTRA_GAME_ID)?.takeIf { GAME_ID.matches(it) }?.let { NavArgs.pendingGame.value = it }
-            intent?.removeExtra(EXTRA_GAME_ID)
-        }
+        // only a server game id; anything else an app could put here is ignored
+        intent?.getStringExtra(EXTRA_GAME_ID)?.takeIf { GAME_ID.matches(it) }?.let { NavArgs.pendingGame.value = it }
+        intent?.removeExtra(EXTRA_GAME_ID)
     }
 }
 

@@ -71,7 +71,8 @@ Notable changes compared to the desktop engine:
   loads delegate classes without initializing them before the `IDelegate` check.
 - `SafeObjectInputStream` reads `java.util.CollSer` (how a JVM serializes `List.of`, `Set.of` and
   `Map.of`) as `org.triplea.mobile.CollSer`, which rebuilds unmodifiable collections: Android has
-  that class only from API 30, so server saves would not load on Android 10 otherwise (#40).
+  that class only from API 30, so a save written by the server, a computer or a newer phone would not load on Android 10
+  otherwise (#40).
 
 The mobile specific API lives in `org.triplea.mobile`:
 
@@ -282,16 +283,17 @@ own debug builds install over the GitHub dev builds too.
   ACCESS_NETWORK_STATE (JobScheduler refuses a job that waits for a network without it; on
   Android 16 a missing one crashed the app at start once signed in) and
   REQUEST_INSTALL_PACKAGES (in-app updates, below), and stores everything in its private app
-  folder. Debug builds add what online play needs (below).
-- Online play (debug builds only for now, see "Online play"):
+  folder. Firebase Messaging and WorkManager merge in what they need for online play (WAKE_LOCK,
+  FOREGROUND_SERVICE, the FCM receive permission).
+- Online play (see "Online play"):
   - Cleartext `http://` and `ws://` to a local game server is allowed only in debug builds, through
     the `app/src/debug/` override of the network security config. The
     debug manifest also adds `ACCESS_LOCAL_NETWORK`: Android 17 blocks private addresses (the
-    emulator's `10.0.2.2`, a LAN server) without it. Release builds have neither, and no Online
-    entry or Server URL setting.
+    emulator's `10.0.2.2`, a LAN server) without it. Release builds have neither, and no Server URL
+    setting: they always play on `DEFAULT_SERVER_URL`.
   - The push token (to deliver notifications) is stored on the server until logout, account deletion
-    or until Firebase reports it invalid; the recipient is Google Firebase Cloud Messaging. Release
-    builds have no Firebase: check that `processReleaseMainManifest` has no Firebase entry.
+    or until Firebase reports it invalid; the recipient is Google Firebase Cloud Messaging. No token
+    exists before the user plays online (auto-init is off in the manifest).
   - Access and refresh tokens live in the private SharedPreferences file `online`
     (`PrefsTokenStore`), never in logs, and are cleared when the Server URL changes.
   - The app never uploads a save. It only downloads the server's saves, at most 64 MB compressed
@@ -445,14 +447,12 @@ the game; a human seat on a phone is played through JSON messages (`protocol/`):
   to 0 once the server accepted the read, so the next message after reading notifies again; a check
   running at the same time does not write that friend's old count back. A chat read on another device
   resets the count only once a check sees 0 unread for that friend; a new message before that notifies
-  only when the count exceeds the saved one. `POST_NOTIFICATIONS` is in the debug manifest only and asked on the
-  Online screen; debug builds have "Check turns now" in its menu. `app/src/release/AndroidManifest.xml`
-  removes WorkManager's permissions, start-up initializer, services and receivers from release
-  builds, which have no online play.
-- **Push and defender notices** (sub-project 4): debug builds only. `debugImplementation` has Firebase
-  Messaging; `app/src/debug/.../push` holds `PushPlatform` and `TripleAMessagingService`, and
-  `app/src/release` a no-op `PushPlatform`. The google-services plugin is applied only when
-  `app/google-services.json` exists (gitignored), so without it the app builds and runs without push;
+  only when the count exceeds the saved one. `POST_NOTIFICATIONS` is asked on the Online screen.
+- **Push and defender notices** (sub-project 4): `push/` holds `PushPlatform` and
+  `TripleAMessagingService` (Firebase Messaging, in every build). The google-services plugin is applied only when
+  `app/google-services.json` exists (gitignored) and lists the build's package, so without it the app builds and runs
+  without push. The beta and release workflows write the file from the secret `GOOGLE_SERVICES_JSON_B64` (one file with
+  both packages, `org.triplea.mobile` and `org.triplea.mobile.beta`) and warn when it is missing;
   Firebase auto-init stays off until the first registration. The app sends `PUT /me/devices` on every
   login or Online visit and on a new token, and `DELETE /me/devices/{token}` on logout (the server's
   `devices` table keeps the newest 10 tokens per account; the server sends only with `FCM_CREDENTIALS`,
@@ -515,10 +515,14 @@ the game; a human seat on a phone is played through JSON messages (`protocol/`):
   `2026-10.16.15815` instead of the mobile engine fork; `MobileDisplay.unitsMoved` therefore has no
   `@Override`. Its WebSocket frame limit (`maxFrameSize` = 64 KB) refuses oversized frames before
   they are buffered, which closes the earlier "64 KB check after buffering" gap.
-- **In the app** (milestone 2c, debug builds only until a public server exists): Home > Multiplayer
-  has an "Online" card next to Play by Forum (`MultiplayerScreen`; release builds show Play by Forum
-  only). The app plays on `https://play.triplea-mobile.de` (`DEFAULT_SERVER_URL`) and shows no
-  address. Another server is set in a hidden Developer section of Settings, unlocked by seven taps on
+- **App versions**: the release and the beta app use the same server. It accepts the protocol versions
+  `MIN_PROTOCOL_VERSION..PROTOCOL_VERSION` (`Hello.isCompatible`) with the same `ENGINE_BASE_TAG`; everybody else gets
+  "Please update the app". Additions to the messages bump only `PROTOCOL_VERSION`; raising the minimum or changing the
+  engine tag locks out every installed app of both channels until it is updated, so publish both apps then. A newer app
+  than the server is refused too: deploy the server first, then push `multiplayer-beta` or start a release.
+- **In the app** (milestone 2c): Home > Multiplayer
+  has an "Online (Beta)" card next to Play by Forum (`MultiplayerScreen`). The app plays on `https://play.triplea-mobile.de` (`DEFAULT_SERVER_URL`) and shows no
+  address. In debug builds another server is set in a hidden Developer section of Settings, unlocked by seven taps on
   the version in About: "Default server" off, then the URL (`http://10.0.2.2:8080` reaches a local
   server from the emulator). The Online screen logs in or registers (registering needs the "I am 16 or
   older" checkbox; the server refuses `ageConfirmed = false`). On Android 17 it asks for
@@ -794,7 +798,7 @@ political relationships. It also lets the player move own units freely, without 
   load; it then fails as a whole with the normal error message.
 - Maps that switch territory effect markers off in `map.properties` show their effects only in
   the zone panel, as the desktop client does.
-- Online play (debug builds only):
+- Online play:
   - an app built before map achievements cannot decode profiles carrying `maps` (strict JSON; protocol version
     unchanged; debug-only beta); `ProtocolJson` now ignores unknown fields, so later additions will not break;
   - backfilled badges (V19, V20) show the migration day as their earned date, not the day of the win;
@@ -827,7 +831,7 @@ political relationships. It also lets the player move own units freely, without 
   - a server restart restarts open defender windows (the attacker is never stuck; a 12 h
     window may restart);
   - a restart drops the pending decision-mail timers, and a refused re-ask skips the mail;
-  - the google-services plugin 4.4.4 is not yet exercised with a real `google-services.json` on AGP 9;
+  - a push through a real Firebase project is not tested yet (builds with a made-up `google-services.json` pass);
   - spectators lag a little more after an AI takeover or a server restart (the held events are
     lost, see the server README), and the delay counts saves, not turns;
   - battles were not part of the two-player test run;
