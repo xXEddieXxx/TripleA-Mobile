@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -37,10 +38,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -62,7 +65,10 @@ const val SOURCE_URL = "https://github.com/xXEddieXxx/TripleA-Mobile"
 private const val UPSTREAM_URL = "https://github.com/triplea-game/triplea"
 private const val GPL_URL = "https://www.gnu.org/licenses/gpl-3.0.html"
 
-private val TESTERS = listOf("Locke", "Gammer1", "MinotaurLP", "Karl582003", "Panella")
+/** German on purpose: the notice German law asks of the operator. */
+private const val IMPRINT = "Eddie Endisch\nMühlenschleide 30\n41363 Jüchen\nDeutschland\n\nKontakt\nE-Mail: $SUPPORT_EMAIL"
+
+private val TESTERS =listOf("Locke", "Gammer1", "MinotaurLP", "Karl582003", "Panella")
 
 private fun appVersion(context: Context): String =
     runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: "?"
@@ -92,6 +98,13 @@ fun AboutScreen(onBack: () -> Unit) {
     val context = LocalContext.current
     val version = remember { appVersion(context) }
     var versionTaps by rememberSaveable { mutableIntStateOf(0) }
+    var showImprint by rememberSaveable { mutableStateOf(false) }
+    if (showImprint) {
+        AppDialog(title = "Impressum", onDismiss = { showImprint = false }, buttons = {}) {
+            // selectable: to copy the address
+            SelectionContainer(Modifier.verticalScroll(rememberScrollState())) { Text(IMPRINT, style = MaterialTheme.typography.bodyLarge) }
+        }
+    }
     fun open(url: String) {
         runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri())) }
     }
@@ -166,6 +179,10 @@ fun AboutScreen(onBack: () -> Unit) {
                     )
                     HorizontalDivider()
                     AboutRow(Icons.Filled.Gavel, "GNU General Public License v3", "gnu.org", onClick = { open(GPL_URL) })
+                }
+
+                TextButton(onClick = { showImprint = true }, modifier = Modifier.padding(top = 16.dp).align(Alignment.CenterHorizontally)) {
+                    Text("Impressum")
                 }
             }
         }

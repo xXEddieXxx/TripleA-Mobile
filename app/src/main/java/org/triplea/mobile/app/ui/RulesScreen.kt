@@ -45,7 +45,7 @@ val LocalOpenRules = staticCompositionLocalOf<() -> Unit> { {} }
 
 private const val SANCTIONS =
     "Breaking a rule leads to a warning, then a mute (1 hour, 24 hours), then a ban (7 days, then permanent); serious cases can skip steps."
-private const val SUPPORT_EMAIL = "support@triplea-mobile.de"
+internal const val SUPPORT_EMAIL = "support@triplea-mobile.de"
 
 /** The rules of the online chat and game. */
 @OptIn(ExperimentalMaterial3Api::class)
