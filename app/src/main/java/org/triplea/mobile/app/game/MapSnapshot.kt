@@ -3,6 +3,7 @@ package org.triplea.mobile.app.game
 import android.graphics.Path
 import games.strategy.engine.data.GameData
 import games.strategy.engine.data.MoveDescription
+import games.strategy.engine.data.Resource
 import games.strategy.engine.data.Territory
 import games.strategy.engine.data.Unit
 import games.strategy.triplea.delegate.Die
@@ -81,7 +82,12 @@ class TerritorySnapshot(
     val effects: List<EffectMarker> = emptyList(),
     /** The desktop's map markers here: convoy and kamikaze flags, blockade, capitol flag, victory city (top left at x/y). */
     val markers: List<EffectMarker> = emptyList(),
-)
+    /** What the territory gives besides PUs, as the desktop's territory info ("1 Construct, 1 Mana"); empty on most maps. */
+    val otherYield: String = "",
+) {
+    /** The production with the given word for PUs: "6 PU, 1 Construct, 1 Mana". */
+    fun yieldText(pus: String): String = "$production $pus" + if (otherYield.isEmpty()) "" else ", $otherYield"
+}
 
 /** A national objective of one nation: what it asks for, what it pays, and whether it is met now. */
 class ObjectiveLine(val player: String, val title: String, val description: String, val value: Int, val achieved: Boolean)
@@ -135,7 +141,12 @@ class RelationshipLine(val player1: String, val player2: String, val type: Strin
 fun resourceSummary(player: GamePlayer, data: GameData): String =
     data.resourceList.resources
         .filter { it.name != Constants.VPS && it.isDisplayedFor(player) }
-        .joinToString("  ·  ") { "${player.resources.getQuantity(it)} ${it.name}" }
+        // no-break space: a line that wraps never parts an amount from its name
+        .joinToString("  ·  ") { "${player.resources.getQuantity(it)} ${it.name}".replace(' ', ' ') }
+
+/** Amounts of resources as text ("5 PUs, 2 Mana"), zero amounts left out: a cost, or what a territory gives. */
+fun IntegerMap<Resource>.amountsText(): String =
+    keySet().filter { getInt(it) != 0 }.joinToString(", ") { "${getInt(it)} ${it.name}" }
 
 /** One row of the statistics table: the desktop client's "Stats" tab. */
 class PlayerStats(
@@ -369,6 +380,7 @@ class MapSnapshot(
                         centerY = center.y,
                         stacks = stacks,
                         production = production,
+                        otherYield = TerritoryAttachment.get(territory).flatMap { it.resources }.map { it.resourcesCopy.amountsText() }.orElse(""),
                         isVictoryCity = victoryCity,
                         nameX = namePoint?.x,
                         nameY = namePoint?.y,

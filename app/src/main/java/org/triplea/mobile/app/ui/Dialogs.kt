@@ -48,6 +48,7 @@ import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -91,6 +92,7 @@ import org.triplea.mobile.app.game.GameSession
 import org.triplea.mobile.app.game.MadeMove
 import org.triplea.mobile.app.game.PoliticsRequest
 import org.triplea.mobile.app.game.UserActionRequest
+import org.triplea.mobile.app.game.amountsText
 import games.strategy.triplea.delegate.Matches
 import games.strategy.triplea.delegate.battle.IBattle
 import games.strategy.triplea.delegate.data.CasualtyDetails
@@ -1005,6 +1007,8 @@ fun MovesDialog(
 @Composable
 private fun <T : AbstractUserActionAttachment> ActionChoiceDialog(
     title: String,
+    /** Who acts: the costs are paid from this nation's resources. */
+    player: GamePlayer,
     actions: List<T>,
     buttonText: (T) -> String?,
     description: (T) -> String?,
@@ -1015,13 +1019,36 @@ private fun <T : AbstractUserActionAttachment> ActionChoiceDialog(
     /** Opens the current relations (the game info's diplomacy); no button when null. */
     onShowRelations: (() -> kotlin.Unit)? = null,
 ) {
+    val data = player.data
+    // the desktop draws the cost on each button and the chance before the description; a new request follows
+    // every action, so what the nation has left is read again; the edit mode can change it while the dialog is put away
+    val version by GameController.dataVersion.collectAsState()
+    val terms = remember(actions, version) {
+        data.acquireReadLock().use {
+            actions.associateWith { action ->
+                val cost = action.costResources
+                ActionTerms(
+                    cost = cost.amountsText().ifEmpty { null }?.let { "Costs $it" },
+                    affordable = player.resources.has(cost),
+                    chance = if (action.chanceToHit >= action.chanceDiceSides) null else "Chance ${action.chanceToHit} in ${action.chanceDiceSides}",
+                )
+            }
+        }
+    }
+    /** What the nation has of the resources these actions take ("You have 1 Diplomacy"); null when all are free. */
+    val stock = remember(actions, version) {
+        data.acquireReadLock().use {
+            actions.flatMap { it.costResources.keySet() }.distinct().joinToString(", ") { "${player.resources.getQuantity(it)} ${it.name}" }
+        }.ifEmpty { null }?.let { "You have $it" }
+    }
     /** The action waiting for its confirmation, with the name it is shown under. */
     var confirming by remember { mutableStateOf<Pair<T, String>?>(null) }
     confirming?.let { (action, name) ->
         // declaring war and the like cannot be undone: ask once more
         AppDialog(
             title = name,
-            subtitle = "This cannot be undone.",
+            // the cost is paid for every attempt, also one that fails
+            subtitle = listOfNotNull(terms[action]?.cost, terms[action]?.chance, "This cannot be undone").joinToString(". ") + ".",
             onDismiss = { confirming = null },
             buttons = {
                 TextButton(onClick = { confirming = null }) { Text("Cancel") }
@@ -1033,6 +1060,7 @@ private fun <T : AbstractUserActionAttachment> ActionChoiceDialog(
     AppDialog(
         title = title,
         onDismiss = onShowMap,
+        subtitle = stock,
         buttons = {
             if (onShowRelations != null) TextButton(onClick = onShowRelations) { Text("Current relations") }
             Button(onClick = onDone) { Text("Done") }
@@ -1046,8 +1074,13 @@ private fun <T : AbstractUserActionAttachment> ActionChoiceDialog(
                 // the description says what the action does ("Declare War on China"); the button
                 // text is often the same for many actions ("Declare War!")
                 val name = text.ifEmpty { label }
+                val term = terms[action]
+                val affordable = term?.affordable != false
                 OptionRow(
                     title = name,
+                    subtitle = listOfNotNull(term?.cost?.let { if (affordable) it else "$it: you cannot pay this" }, term?.chance).joinToString(" · "),
+                    // the desktop's action panel greys these out; its politics panel answers "You don't have enough money"
+                    enabled = affordable,
                     onClick = { confirming = action to name },
                     trailing = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null) },
                 )
@@ -1056,12 +1089,16 @@ private fun <T : AbstractUserActionAttachment> ActionChoiceDialog(
     }
 }
 
+/** What an action takes: its [cost] ("Costs 5 PUs, 2 Mithril"; null: free), whether the nation can pay it, its [chance] (null: certain). */
+private class ActionTerms(val cost: String?, val affordable: Boolean, val chance: String?)
+
 /** The politics phase: the desktop client's politics panel with the map's own texts. */
 @Composable
 fun PoliticsDialog(request: PoliticsRequest, session: GameSession, onShowRelations: (() -> kotlin.Unit)?, onShowMap: () -> kotlin.Unit) {
     val texts = remember(session) { runCatching { PoliticsText(session.resourceLoader) }.getOrNull() }
     ActionChoiceDialog(
         title = "Politics: ${request.player.name}",
+        player = request.player,
         actions = request.actions,
         buttonText = { texts?.getButtonText(it.text) },
         description = { texts?.getDescription(it.text) },
@@ -1078,6 +1115,7 @@ fun UserActionDialog(request: UserActionRequest, session: GameSession, onShowMap
     val texts = remember(session) { runCatching { UserActionText(session.resourceLoader) }.getOrNull() }
     ActionChoiceDialog(
         title = "Actions: ${request.player.name}",
+        player = request.player,
         actions = request.actions,
         buttonText = { texts?.getButtonText(it.text) },
         description = { texts?.getDescription(it.text) },

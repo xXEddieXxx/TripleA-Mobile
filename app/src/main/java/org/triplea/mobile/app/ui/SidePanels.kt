@@ -487,7 +487,7 @@ internal fun SidePanel(
                     TerritoryDetails(territory, images)
                     if (territory != null && !territory.isWater) {
                         Text(
-                            (if (territory.isVictoryCity) "Victory city · " else "") + "${territory.production} PU",
+                            (if (territory.isVictoryCity) "Victory city · " else "") + territory.yieldText("PU"),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(top = 2.dp),
@@ -857,6 +857,8 @@ internal fun PlayerHeader(
     onFlagTap: (() -> kotlin.Unit)? = null,
     /** The online player of the nation to move, e.g. " · mino". */
     playerSuffix: String = "",
+    /** [compact]: how many pixels the round and resources take beyond their first line, for a bar of fixed height. */
+    onWrap: ((Int) -> kotlin.Unit)? = null,
 ) {
     val flag = remember(status.playerName, images) {
         if (status.playerName.isBlank()) null
@@ -889,13 +891,14 @@ internal fun PlayerHeader(
             if (compact) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (status.round > 0) {
-                        // the resources ride along, as on desktop's resource bar; the Turn tab has them in full
+                        // the resources ride along, as on desktop's resource bar: maps with many (mana, diplomacy, ...) wrap
                         Text(
                             listOf("Round ${status.round}", resourceLine).filter { it.isNotBlank() }.joinToString(separator),
                             style = MaterialTheme.typography.labelMedium,
                             color = androidx.compose.material3.LocalContentColor.current.copy(alpha = 0.75f),
-                            maxLines = 1,
+                            maxLines = 3,
                             overflow = TextOverflow.Ellipsis,
+                            onTextLayout = { onWrap?.invoke((it.getLineBottom(it.lineCount - 1) - it.getLineBottom(0)).toInt()) },
                         )
                     }
                 }

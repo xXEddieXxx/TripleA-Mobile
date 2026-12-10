@@ -1276,8 +1276,9 @@ fun GameScreen(onQuit: () -> kotlin.Unit, onOpenForum: (GameThread) -> kotlin.Un
             val ownerFlag = remember(t.ownerName, images) {
                 if (t.isWater) null else images.getNow("flags/${t.ownerName}.png", listOf("flags/${t.ownerName}.png", "flags/${t.ownerName}_small.png"))
             }
-            // a tap shows what the terrain does, with its image large
-            OverlayChip(if (t.effects.isEmpty()) chipModifier else chipModifier.clickable(onClickLabel = "show the terrain effects") { showEffects = true }) {
+            // a tap shows what the terrain does, with its image large, and everything the territory gives
+            val details = t.effects.isNotEmpty() || t.otherYield.isNotEmpty()
+            OverlayChip(if (details) chipModifier.clickable(onClickLabel = "show the terrain effects and resources") { showEffects = true } else chipModifier) {
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = if (fixed) Modifier.fillMaxWidth() else Modifier) {
                     if (ownerFlag != null) {
                         Image(ownerFlag.asImageBitmap(), contentDescription = t.ownerName, modifier = Modifier.height(20.dp).widthIn(max = 34.dp))
@@ -1301,9 +1302,11 @@ fun GameScreen(onQuit: () -> kotlin.Unit, onOpenForum: (GameThread) -> kotlin.Un
                             Image(icon.asImageBitmap(), contentDescription = effect.name, modifier = Modifier.size(18.dp))
                         }
                     }
-                    icons.filter { it.second == null }.takeIf { it.isNotEmpty() }?.let { others ->
+                    // ... and for what the territory gives besides PUs (mana, construct, ...): the chip has no room for it
+                    val more = icons.filter { it.second == null }.map { it.first.name } + listOfNotNull(t.otherYield.ifEmpty { null })
+                    if (more.isNotEmpty()) {
                         Spacer(Modifier.width(6.dp))
-                        Icon(Icons.Filled.Info, contentDescription = others.joinToString { it.first.name }, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                        Icon(Icons.Filled.Info, contentDescription = more.joinToString(), tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
                     }
                     if (!t.isWater) {
                         Spacer(Modifier.width(10.dp))
@@ -1700,9 +1703,12 @@ fun GameScreen(onQuit: () -> kotlin.Unit, onOpenForum: (GameThread) -> kotlin.Un
             }
         }
     } else {
+        // maps with many resources (mana, diplomacy, ...) wrap the header: the bar grows by the extra lines
+        var headerWrap by remember { mutableIntStateOf(0) }
         Scaffold(
             topBar = {
                 TopAppBar(
+                    expandedHeight = TopAppBarDefaults.TopAppBarExpandedHeight + with(LocalDensity.current) { headerWrap.toDp() },
                     colors = if (editMode) TopAppBarDefaults.topAppBarColors(
                         containerColor = MaterialTheme.colorScheme.error,
                         titleContentColor = MaterialTheme.colorScheme.onError,
@@ -1722,6 +1728,7 @@ fun GameScreen(onQuit: () -> kotlin.Unit, onOpenForum: (GameThread) -> kotlin.Un
                                 compact = true,
                                 onFlagTap = ::jumpToCapital,
                                 playerSuffix = turnSuffix,
+                                onWrap = { headerWrap = it },
                             )
                         }
                     },
@@ -1782,8 +1789,13 @@ fun GameScreen(onQuit: () -> kotlin.Unit, onOpenForum: (GameThread) -> kotlin.Un
         }
     }
     if (showSettings) FullScreenPage(onBack = { showSettings = false }) { SettingsScreen(onBack = { showSettings = false }) }
-    selectedSnapshot?.takeIf { showEffects && it.effects.isNotEmpty() }?.let { t ->
-        AppDialog(title = t.name, onDismiss = { showEffects = false }, buttons = {}) {
+    selectedSnapshot?.takeIf { showEffects && (it.effects.isNotEmpty() || it.otherYield.isNotEmpty()) }?.let { t ->
+        AppDialog(
+            title = t.name,
+            subtitle = if (t.otherYield.isEmpty()) null else "Gives ${t.yieldText("PUs")} a turn",
+            onDismiss = { showEffects = false },
+            buttons = {},
+        ) {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) { TerritoryEffects(t.effects, images, iconSize = 56.dp) }
         }
     }
