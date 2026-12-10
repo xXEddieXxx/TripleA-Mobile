@@ -128,7 +128,7 @@ fun AccountScreen(onBack: () -> Unit, mailedTo: String? = null) {
         ) {
             val username = AppSettings.tokens.tokens?.username.orEmpty()
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Initial(username, 40.dp)
+                UserIcon(username, null, 40.dp)
                 Text(username, style = MaterialTheme.typography.titleMedium)
             }
             if (busy) {

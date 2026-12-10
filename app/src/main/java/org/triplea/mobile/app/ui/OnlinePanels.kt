@@ -319,6 +319,10 @@ internal fun PlayersSheet(info: GameInfoDto, current: String, images: ImageCache
                         Box(Modifier.size(8.dp).background(if (online) Color(0xFF2E9E4F) else Color.Gray, CircleShape).semantics { contentDescription = if (online) "online" else "offline" })
                         Spacer(Modifier.width(6.dp))
                     }
+                    seat.username?.takeIf { human }?.let {
+                        UserIcon(it, null, 20.dp)
+                        Spacer(Modifier.width(6.dp))
+                    }
                     Text(detail, style = MaterialTheme.typography.bodyMedium, maxLines = 1)
                 }
             }

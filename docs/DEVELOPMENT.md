@@ -614,7 +614,10 @@ the game; a human seat on a phone is played through JSON messages (`protocol/`):
     "Spectators". The creator's own seat is not ready by itself; their Ready is "Start game" (#46). In a running game
     the game menu's Multiplayer has "Players" (every nation with its player, online dot, AI, resigned, waiting since) and the status
     line shows "Nation · player" (#50). The Online screen's top bar shows the active players (seen within the last hour)
-    with a count; a tap opens the list with "Add friend" and "Profile" (#52, `GET /players/active`). While `mapReady` is false it shows "Map
+    with a count; a tap opens the list with "Add friend" and "Profile" (#52, `GET /players/active`). Every picture of a
+    user is `UserIcon`: where the server sent only the name (chat, seats, the account screen) the icon comes from `UserIcons`,
+    which asks `GET /players/icons` for the names on screen in one request and keeps the answers for 5 minutes; a server
+    without the route leaves the initial (#82). While `mapReady` is false it shows "Map
     is loading on the server…" and Ready is disabled (the server answers 409); an aborted game
     shows its `error`. The screen reloads on every `LobbyUpdate` and on resume (the start arrives as a
     running game's `LobbyUpdate` and replaces the shown game directly); seat holders of a

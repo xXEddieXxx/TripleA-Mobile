@@ -325,7 +325,13 @@ private fun ChatBubble(message: ChatMessage, mine: Boolean, first: Boolean, onAv
         verticalAlignment = Alignment.Bottom,
     ) {
         if (!mine) {
-            if (first) (if (onAvatar != null) Avatar(message.username, null, onAvatar, 28.dp) else Initial(message.username, 28.dp)) else Spacer(Modifier.width(28.dp))
+            when {
+                !first -> Spacer(Modifier.width(28.dp))
+                onAvatar != null -> Avatar(message.username, null, onAvatar, 28.dp)
+                // no account behind that name
+                message.username == DELETED_USER -> Initial(message.username, 28.dp)
+                else -> UserIcon(message.username, null, 28.dp)
+            }
             Spacer(Modifier.width(6.dp))
         }
         Column(Modifier.fillMaxWidth(0.8f), horizontalAlignment = if (mine) Alignment.End else Alignment.Start) {

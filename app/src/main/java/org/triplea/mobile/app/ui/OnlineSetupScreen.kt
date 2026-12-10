@@ -894,7 +894,10 @@ private fun SeatRow(seat: SeatDto, me: String, inLobby: Boolean, onClick: (() ->
             Box(Modifier.size(36.dp)) { NationFlag(AppServices.engineImages, seat.nation, 36.dp) }
             Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                 Text(displayName(seat.nation), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(holderText(seat, me), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    seat.username?.takeIf { seat.kind == "HUMAN" }?.let { UserIcon(it, null, 20.dp) }
+                    Text(holderText(seat, me), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
             }
             when {
                 open -> StatusPill("Free", Icons.Filled.Add, free = true)
@@ -954,7 +957,7 @@ private fun SeatSheet(
                     // the same again would only reset everyone's Ready
                     if (now != kind to username) choose(kind, username)
                 }
-                PlayerChoice({ Initial(me, 36.dp) }, "Me", me, now?.second == me, null) { pick("HUMAN", me) }
+                PlayerChoice({ UserIcon(me, null, 36.dp) }, "Me", me, now?.second == me, null) { pick("HUMAN", me) }
                 InviteChoices(now?.second, game) { pick("HUMAN", it) }
                 PlayerChoice(
                     {
@@ -1076,7 +1079,7 @@ private fun ColumnScope.InviteChoices(current: String?, game: GameInfoDto, onInv
         channels == null -> CircularProgressIndicator(Modifier.padding(8.dp).align(Alignment.CenterHorizontally))
         else -> channels.keys.sortedWith(compareBy({ !online(it) }, { it.lowercase() })).forEach { name ->
             val inGame = game.seats.any { it.username == name }
-            PlayerChoice({ Initial(name, 36.dp) }, name, if (online(name)) "Online" else "Offline", current == name, if (inGame) null else "Invite") { onInvite(name) }
+            PlayerChoice({ UserIcon(name, null, 36.dp) }, name, if (online(name)) "Online" else "Offline", current == name, if (inGame) null else "Invite") { onInvite(name) }
         }
     }
 }

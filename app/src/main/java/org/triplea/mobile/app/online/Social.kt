@@ -317,6 +317,8 @@ object Social {
         _channels.value = accepted.associate { it.username to it.channel!! }
         _unread.value = accepted.associate { it.channel!! to it.unread }
         _onlineFriends.value = accepted.filter { it.online }.mapTo(HashSet()) { it.username }
+        // chat and seats show the same icon as the friends list
+        UserIcons.put(friends.mapNotNull { friend -> friend.icon?.let { friend.username to it } }.toMap())
     }
 
     /**

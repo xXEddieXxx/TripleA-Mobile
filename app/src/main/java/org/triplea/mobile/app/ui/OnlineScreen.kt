@@ -142,6 +142,7 @@ import org.triplea.mobile.app.online.LobbyLists
 import org.triplea.mobile.app.online.OnlineApi
 import org.triplea.mobile.app.online.Social
 import org.triplea.mobile.app.online.TurnCheckWorker
+import org.triplea.mobile.app.online.UserIcons
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import org.triplea.mobile.online.client.ServerApi
 import org.triplea.mobile.online.client.ServerException
@@ -248,7 +249,10 @@ fun OnlineScreen(
                 activeJob?.cancel()
                 activeJob = scope.launch {
                     active = try {
-                        withContext(Dispatchers.IO) { server.activePlayers() }
+                        // the list knows icons (mine among them) also on a server without the icons route
+                        withContext(Dispatchers.IO) { server.activePlayers() }.also { list ->
+                            UserIcons.put(list.players.mapNotNull { player -> player.icon?.let { player.username to it } }.toMap())
+                        }
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: ServerException) {
@@ -392,10 +396,9 @@ fun OnlineScreen(
                     if (me != null) {
                         active?.takeIf { it.total > 0 && !mustRename }?.let { ActivePlayersIndicator(it.total) { showActive = true } }
                         Box {
-                            // my icon opens the account menu, as in most online games; the server lists me among the active players
+                            // my icon opens the account menu, as in most online games; from UserIcons, so a new one shows at once
                             IconButton(onClick = { showMenu = true }) {
-                                val myIcon = active?.players?.firstOrNull { it.username == me }?.icon
-                                UserIcon(me, myIcon, 32.dp, Modifier.semantics { contentDescription = "menu of $me" })
+                                UserIcon(me, null, 32.dp, Modifier.semantics { contentDescription = "menu of $me" })
                             }
                             DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
                                 // a pending rename leaves only Log out; refreshing is a swipe down on the lists

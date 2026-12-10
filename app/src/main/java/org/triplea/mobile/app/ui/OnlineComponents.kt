@@ -22,6 +22,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.TextButton
 import androidx.compose.ui.semantics.contentDescription
+import org.triplea.mobile.app.online.UserIcons
 import org.triplea.mobile.online.client.ServerApi
 import org.triplea.mobile.protocol.ActivePlayersDto
 import org.triplea.mobile.protocol.GameInfoDto
@@ -32,6 +33,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -87,10 +90,16 @@ internal fun Initial(username: String, size: Dp, modifier: Modifier = Modifier) 
 /** The icon every account has until it picks one (the server's column default). */
 private const val DEFAULT_ICON = "emblem:default"
 
-/** The account's [icon]; the default emblem or none (not known) keeps the coloured initial the lists always showed. */
+/**
+ * The account's [icon]; null where the server sent only the name: [UserIcons] then asks for it. The default emblem, or an
+ * icon not known (yet), keeps the coloured initial.
+ */
 @Composable
 internal fun UserIcon(username: String, icon: String?, size: Dp, modifier: Modifier = Modifier) {
-    if (icon != null && icon != DEFAULT_ICON) Box(modifier) { ProfileIcon(icon, username, size) } else Initial(username, size, modifier)
+    val known by UserIcons.icons.collectAsState()
+    if (icon == null) LaunchedEffect(username) { UserIcons.want(username) }
+    val shown = icon ?: known[username.lowercase()]
+    if (shown != null && shown != DEFAULT_ICON) Box(modifier) { ProfileIcon(shown, username, size) } else Initial(username, size, modifier)
 }
 
 /** The initial with the status dot at the bottom right (none for a null [dot]); a tap runs [onClick] (the profile). */

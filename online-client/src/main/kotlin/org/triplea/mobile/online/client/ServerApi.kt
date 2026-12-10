@@ -4,6 +4,7 @@ import java.io.IOException
 import java.util.concurrent.TimeUnit
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
 import okhttp3.Call
 import okhttp3.Callback
@@ -235,6 +236,15 @@ class ServerApi(baseUrl: String, private val tokens: TokenStore, internal val cl
 
     /** Players seen in the last hour or online now (the server lists 50 of them, `total` counts all); 404 from a server without it. */
     fun activePlayers(): ActivePlayersDto = authed(ActivePlayersDto.serializer()) { get("/players/active") }
+
+    /**
+     * The profile icons of [names] (the server reads the first 50, case ignored) by username; unknown and deleted users are
+     * left out. 404 from a server without it.
+     */
+    fun icons(names: Collection<String>): Map<String, String> =
+        authed(MapSerializer(String.serializer(), String.serializer())) {
+            Request.Builder().url(url("/players/icons").newBuilder().addQueryParameter("names", names.joinToString(",")).build())
+        }
 
     /** Asks [username] to be friends; asking back accepts their request. */
     fun requestFriend(username: String) = done { post("/friends/requests", FriendRequest.serializer(), FriendRequest(username)) }

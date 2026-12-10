@@ -110,7 +110,7 @@ fun DirectChatScreen(username: String, onBack: () -> kotlin.Unit) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         // not Avatar: this screen has no profile route, so the picture must not look tappable
                         Box(Modifier.size(36.dp)) {
-                            Initial(username, 36.dp)
+                            UserIcon(username, null, 36.dp)
                             if (dot != null) Box(Modifier.align(Alignment.BottomEnd).size(11.dp).background(dot, CircleShape))
                         }
                         Text(username, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 10.dp))

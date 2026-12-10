@@ -402,6 +402,16 @@ class ServerApiTest {
     }
 
     @Test
+    fun `icons of named players`() {
+        store.tokens = TokensDto("a1", "r1", 900, "alice")
+        server.enqueue(json(200, """{"bob":"flag:Germans","carol":"emblem:default"}"""))
+
+        assertThat(api.icons(listOf("bob", "carol", "nobody"))).isEqualTo(mapOf("bob" to "flag:Germans", "carol" to "emblem:default"))
+        val request = server.takeRequest()
+        assertThat(request.url.encodedPath to request.url.queryParameter("names")).isEqualTo("/players/icons" to "bob,carol,nobody")
+    }
+
+    @Test
     fun `unlock a password game`() {
         store.tokens = TokensDto("a1", "r1", 900, "alice")
         server.enqueue(MockResponse.Builder().code(204).build())

@@ -89,6 +89,7 @@ import org.triplea.mobile.app.AppServices
 import org.triplea.mobile.app.AppSettings
 import org.triplea.mobile.app.game.GameController
 import org.triplea.mobile.app.online.OnlineApi
+import org.triplea.mobile.app.online.UserIcons
 import org.triplea.mobile.app.render.ImageCache
 import org.triplea.mobile.online.client.ServerApi
 import org.triplea.mobile.online.client.loadServerSave
@@ -187,6 +188,8 @@ fun ProfileScreen(username: String, onBack: () -> kotlin.Unit, onOpenGame: () ->
 
     fun show(loaded: ProfileDto) {
         profile = loaded
+        // every other place that shows this user follows at once
+        UserIcons.put(mapOf(loaded.username to loaded.icon))
         icon = loaded.icon
         status = loaded.status
     }
