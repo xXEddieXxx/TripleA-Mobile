@@ -360,6 +360,8 @@ fun GameScreen(onQuit: () -> kotlin.Unit, onOpenForum: (GameThread) -> kotlin.Un
     var showDetails by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     var showCalc by remember { mutableStateOf(false) }
+    // the selected territory's terrain effects, large
+    var showEffects by remember(selectedTerritory) { mutableStateOf(false) }
     /** The calculator waits for a tap on the map that chooses its territory. */
     var calcPicking by remember { mutableStateOf(false) }
     // edit mode lives in the game data (saved with the game, switched off by the engine for AI turns)
@@ -1162,7 +1164,8 @@ fun GameScreen(onQuit: () -> kotlin.Unit, onOpenForum: (GameThread) -> kotlin.Un
             val ownerFlag = remember(t.ownerName, images) {
                 if (t.isWater) null else images.getNow("flags/${t.ownerName}.png", listOf("flags/${t.ownerName}.png", "flags/${t.ownerName}_small.png"))
             }
-            OverlayChip(chipModifier) {
+            // a tap shows what the terrain does, with its image large
+            OverlayChip(if (t.effects.isEmpty()) chipModifier else chipModifier.clickable(onClickLabel = "show the terrain effects") { showEffects = true }) {
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = if (fixed) Modifier.fillMaxWidth() else Modifier) {
                     if (ownerFlag != null) {
                         Image(ownerFlag.asImageBitmap(), contentDescription = t.ownerName, modifier = Modifier.height(20.dp).widthIn(max = 34.dp))
@@ -1178,12 +1181,17 @@ fun GameScreen(onQuit: () -> kotlin.Unit, onOpenForum: (GameThread) -> kotlin.Un
                         autoSize = if (fixed) TextAutoSize.StepBased(minFontSize = 10.sp, maxFontSize = nameStyle.fontSize) else null,
                         modifier = Modifier.weight(1f, fill = fixed),
                     )
-                    t.effects.forEach { effect ->
-                        val icon = remember(effect.name, images) { images.getNow(effect.imagePaths.last(), effect.imagePaths) }
+                    // icons as they are; one info icon for all effects that have none or only a strip of text
+                    val icons = t.effects.map { it to rememberEffectImage(it, images)?.takeUnless(::isStrip) }
+                    icons.forEach { (effect, icon) ->
                         if (icon != null) {
                             Spacer(Modifier.width(6.dp))
                             Image(icon.asImageBitmap(), contentDescription = effect.name, modifier = Modifier.size(18.dp))
                         }
+                    }
+                    icons.filter { it.second == null }.takeIf { it.isNotEmpty() }?.let { others ->
+                        Spacer(Modifier.width(6.dp))
+                        Icon(Icons.Filled.Info, contentDescription = others.joinToString { it.first.name }, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
                     }
                     if (!t.isWater) {
                         Spacer(Modifier.width(10.dp))
@@ -1591,6 +1599,11 @@ fun GameScreen(onQuit: () -> kotlin.Unit, onOpenForum: (GameThread) -> kotlin.Un
     // full screen pages over the game; plain composables, not dialog windows, so they survive
     // orientation, text size and layout changes made inside them
     if (showSettings) FullScreenPage(onBack = { showSettings = false }) { SettingsScreen(onBack = { showSettings = false }) }
+    selectedSnapshot?.takeIf { showEffects && it.effects.isNotEmpty() }?.let { t ->
+        AppDialog(title = t.name, onDismiss = { showEffects = false }, buttons = {}) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) { TerritoryEffects(t.effects, images, iconSize = 56.dp) }
+        }
+    }
     if (showCalc) FullScreenPage(onBack = { showCalc = false }) {
         BattleCalcScreen(
             session = session,
