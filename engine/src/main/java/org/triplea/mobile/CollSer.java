@@ -11,6 +11,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -27,7 +28,7 @@ public final class CollSer implements Serializable {
   private static final int IMM_SET = 2;
   private static final int IMM_MAP = 3;
   private static final int IMM_LIST_NULLS = 4;
-  /** More elements than any save holds in one collection: a crafted length cannot allocate GBs. */
+  /** More elements than any save holds in one collection. */
   private static final int MAX_LENGTH = 1_000_000;
 
   /** The kind of collection, as written by the JDK (the low byte; the rest is reserved). */
@@ -45,11 +46,12 @@ public final class CollSer implements Serializable {
     if (length < 0 || length > MAX_LENGTH) {
       throw new InvalidObjectException("invalid length " + length);
     }
-    final Object[] read = new Object[length];
+    // grows with what is really in the stream: nested collections that only claim a length cost nothing
+    final List<Object> read = new ArrayList<>();
     for (int i = 0; i < length; i++) {
-      read[i] = in.readObject();
+      read.add(in.readObject());
     }
-    array = read;
+    array = read.toArray();
   }
 
   private Object readResolve() throws ObjectStreamException {
