@@ -5,6 +5,8 @@ import java.util.concurrent.TimeUnit
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.serializer
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -96,14 +98,35 @@ class ServerApi(baseUrl: String, private val tokens: TokenStore, internal val cl
         val (used, issued) = authed({ usedToken(it) to ProtocolJson.json.decodeFromString(TokensDto.serializer(), it.body.string()) }) {
             post("/account/password", ChangePasswordRequest.serializer(), ChangePasswordRequest(oldPassword, newPassword))
         }
-        if (tokens.update { if (it.accessToken == used) issued else it } != issued) throw ServerException(401, LOG_IN_AGAIN)
+        if (tokens.update { if (it.accessToken == used) issued else it } != issued) {
+            endOnServer(issued.refreshToken) // as in refresh
+            throw ServerException(401, LOG_IN_AGAIN)
+        }
         return issued.also(::rememberExpiry)
     }
 
     fun login(username: String, password: String): TokensDto =
         store(call(post("/auth/login", LoginRequest.serializer(), LoginRequest(username, password)), TokensDto.serializer()))
 
-    fun logout() = tokens.clear()
+    /**
+     * Ends the login here at once, and on the server in the background. Without a connection (or with an older server) it ends
+     * only here; the server's copy then runs out after 30 days.
+     */
+    fun logout() {
+        var refreshToken: String? = null
+        // read and cleared in one step: a refresh cannot store a new pair in between
+        tokens.update { refreshToken = it.refreshToken; null }
+        refreshToken?.let(::endOnServer)
+    }
+
+    /** Revokes the login of [refreshToken] in the background; a failure is ignored. */
+    private fun endOnServer(refreshToken: String) {
+        client.newCall(post("/auth/logout", RefreshRequest.serializer(), RefreshRequest(refreshToken)).build()).enqueue(object : Callback {
+            override fun onResponse(call: Call, response: Response) = response.close()
+
+            override fun onFailure(call: Call, e: IOException) = Unit
+        })
+    }
 
     /** The forced rename after a moderator reset the name (v4); 400 for an invalid, 409 for a taken name. The login stays, under the new name. */
     @Synchronized // as changePassword
@@ -306,6 +329,8 @@ class ServerApi(baseUrl: String, private val tokens: TokenStore, internal val cl
             null
         }
         val stored = tokens.update { if (it.refreshToken == current.refreshToken) issued else it }
+        // logged out meanwhile: the server knows only this new pair, which nobody will use
+        if (issued != null && stored != issued) endOnServer(issued.refreshToken)
         if (issued == null || stored != issued) throw ServerException(401, LOG_IN_AGAIN)
         return issued.also(::rememberExpiry)
     }

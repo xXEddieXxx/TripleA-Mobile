@@ -57,8 +57,9 @@ import org.triplea.mobile.app.ui.MapBrowserScreen
 import org.triplea.mobile.app.ui.OnlineScreen
 import org.triplea.mobile.app.ui.AccountScreen
 import org.triplea.mobile.app.ui.ForgotPasswordScreen
-import org.triplea.mobile.app.ui.PrivacyScreen
+import org.triplea.mobile.app.ui.LegalScreen
 import org.triplea.mobile.app.ui.LocalOpenRules
+import org.triplea.mobile.app.ui.LocalOpenTerms
 import org.triplea.mobile.app.ui.RulesScreen
 import org.triplea.mobile.app.ui.OnlineSetupScreen
 import org.triplea.mobile.app.ui.LeaderboardScreen
@@ -277,7 +278,10 @@ private fun AppNavigation() {
     Column(Modifier.fillMaxSize()) {
         // "Decide now" takes the notification tap's path, with its "Leave this game to decide?" in a local game
         if (bannerNotices.isNotEmpty()) DefenderBanner(bannerNotices) { NavArgs.pendingGame.value = it }
-        CompositionLocalProvider(LocalOpenRules provides { navController.navigate("rules") }) {
+        CompositionLocalProvider(
+            LocalOpenRules provides { navController.navigate("rules") },
+            LocalOpenTerms provides { navController.navigate("terms") },
+        ) {
             AppRoutes(navController, Modifier.weight(1f).then(if (bannerNotices.isNotEmpty()) Modifier.consumeWindowInsets(WindowInsets.statusBars) else Modifier))
         }
     }
@@ -339,7 +343,10 @@ private fun AppRoutes(navController: NavHostController, modifier: Modifier) {
             )
         }
         composable("privacy") {
-            PrivacyScreen(onBack = { navController.popBackStack() })
+            LegalScreen("Privacy policy", "privacy.md", onBack = { navController.popBackStack() })
+        }
+        composable("terms") {
+            LegalScreen("Terms of use", "terms.md", onBack = { navController.popBackStack() })
         }
         composable("rules") {
             RulesScreen(onBack = { navController.popBackStack() })
@@ -416,7 +423,7 @@ private fun AppRoutes(navController: NavHostController, modifier: Modifier) {
             )
         }
         composable("about") {
-            AboutScreen(onBack = { navController.popBackStack() })
+            AboutScreen(onBack = { navController.popBackStack() }, onOpenPrivacy = { navController.navigate("privacy") })
         }
         composable("howto") {
             HowToPlayScreen(onBack = { navController.popBackStack() })

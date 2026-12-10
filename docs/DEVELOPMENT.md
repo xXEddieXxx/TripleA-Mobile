@@ -526,11 +526,12 @@ the game; a human seat on a phone is played through JSON messages (`protocol/`):
   the version in About: "Default server" off, then the URL (`http://10.0.2.2:8080` reaches a local
   server from the emulator). The Online screen logs in or registers (registering needs the "I am 16 or
   older" checkbox; the server refuses `ageConfirmed = false`). On Android 17 it asks for
-  `ACCESS_LOCAL_NETWORK` first. Its menu has "Log out", "Account" and "Privacy policy".
+  `ACCESS_LOCAL_NETWORK` first. Its menu has "Log out" (also ends the login on
+  the server, `POST /auth/logout`), "Account" and "Privacy policy".
   Account, privacy and password reset (milestone 3c):
   - The app asks `GET /server/features`; with `email: true` the register form shows an optional
     e-mail field and "Forgot password?" appears under the password. Registering also needs the
-    checkbox "I have read the privacy policy" (its link opens the policy). After registering with
+    checkbox that accepts the terms of use and the rules and links the privacy policy. After registering with
     an e-mail the Account screen opens, where "I have a code" takes the mailed code.
   - **Account** (`AccountScreen`): username and confirmed e-mail (`GET /account`); add or change
     the e-mail (new address and the current password, "Send code", then the 6-digit code; the
@@ -542,12 +543,11 @@ the game; a human seat on a phone is played through JSON messages (`protocol/`):
     with 403 and changes nothing).
   - **Forgot password** (`ForgotPasswordScreen`, two steps): username or e-mail, then the code and
     a new password; success logs in (`POST /auth/reset` revokes every older token).
-  - **Privacy policy** (`PrivacyScreen`): the asset `app/src/main/assets/privacy.md`, a copy of
+  - **Legal texts** (`LegalScreen`): `assets/terms.md`, the terms of use, and `assets/privacy.md`, a copy of
     the server's `PRIVACY.md` (short, plain English), drawn by a small line-based renderer
     (headings, quotes, lists, paragraphs). The server file is the source: change both together
-    (`cmp` must find them equal). Reached from the register checkbox, the menu and the "Privacy
-    policy" footer of the Online screen. It is a template, not legal advice: a lawyer must check it
-    before a public launch.
+    (`cmp` must find them equal). Reached from the register checkbox, the footer of the Online screen
+    and About; the policy also from the menu. Written without a lawyer.
 
   Three tabs (milestone 3a):
   - **Games:** the player's games and "New online game". A running game opens on tap ("Your
@@ -872,3 +872,18 @@ political relationships. It also lets the player move own units freely, without 
   pictures below its text rather than in line, notifies a "your turn" from the same guess as the
   games list (someone else posted last), and does not know which nations a player owns (desktop
   does not either).
+
+## Licenses
+
+TripleA Mobile is free software under the GNU General Public License v3.0 (see `LICENSE`); the complete corresponding source
+of the app is this repository. It is based on the [TripleA](https://github.com/triplea-game/triplea) game engine, Copyright ©
+the TripleA developers, licensed under the GPL-3.0. The engine sources in `engine/` were modified for Android as described
+under "Engine" above; the unit images, flags and sounds in `app/src/main/assets` also come from the TripleA project.
+
+Third party libraries (Android Jetpack, Kotlin, Guava, Gson, Apache Commons, Woodstox, SnakeYAML Engine, SLF4J, Lombok,
+Jakarta XML Binding, JSR-305, JetBrains annotations, desugar_jdk_libs) are used under their permissive licenses.
+
+Maps are made by the TripleA community and live in their own repositories under
+[triplea-maps](https://github.com/triplea-maps); each map belongs to its authors and carries its own terms. The bundled
+`minimap` comes from the TripleA repository (GPL-3.0); the bundled `world_war_ii_classic` comes from its triplea-maps
+repository, which states no license, and is included in the same way the desktop client distributes it.

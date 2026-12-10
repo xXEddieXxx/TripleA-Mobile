@@ -43,6 +43,9 @@ val CHAT_RULES: List<String> = listOf(
 /** Opens the rules screen; provided by the navigation so the chat panels and the registration form need no callback. */
 val LocalOpenRules = staticCompositionLocalOf<() -> Unit> { {} }
 
+/** Opens the terms of use; like [LocalOpenRules]. */
+val LocalOpenTerms = staticCompositionLocalOf<() -> Unit> { {} }
+
 private const val SANCTIONS =
     "Breaking a rule leads to a warning, then a mute (1 hour, 24 hours), then a ban (7 days, then permanent); serious cases can skip steps."
 internal const val SUPPORT_EMAIL = "support@triplea-mobile.de"

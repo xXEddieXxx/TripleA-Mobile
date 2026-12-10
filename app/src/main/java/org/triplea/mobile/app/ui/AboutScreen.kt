@@ -64,6 +64,7 @@ import org.triplea.mobile.app.update.UpdateSection
 const val SOURCE_URL = "https://github.com/xXEddieXxx/TripleA-Mobile"
 private const val UPSTREAM_URL = "https://github.com/triplea-game/triplea"
 private const val GPL_URL = "https://www.gnu.org/licenses/gpl-3.0.html"
+private const val COFFEE_URL = "https://buymeacoffee.com/xeddie"
 
 /** The operator's details ("Impressum"), which German law asks for. */
 private const val IMPRINT = "Eddie Endisch\nMühlenschleide 30\n41363 Jüchen\nGermany\n\nContact\nE-mail: $SUPPORT_EMAIL"
@@ -94,7 +95,7 @@ private fun openBugReport(context: Context) {
 /** About page: version, links, credits and the license; the libraries used are listed in the repository. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AboutScreen(onBack: () -> Unit) {
+fun AboutScreen(onBack: () -> Unit, onOpenPrivacy: () -> Unit) {
     val context = LocalContext.current
     val version = remember { appVersion(context) }
     var versionTaps by rememberSaveable { mutableIntStateOf(0) }
@@ -156,7 +157,7 @@ fun AboutScreen(onBack: () -> Unit) {
                         onClick = { open(UPSTREAM_URL) },
                     )
                     GroupDivider()
-                    AboutRow(Icons.Filled.Person, "Eddie", "Android port")
+                    AboutRow(Icons.Filled.Person, "Eddie", "Android port · Buy me a coffee ☕", onClick = { open(COFFEE_URL) })
                     GroupDivider()
                     AboutRow(Icons.Filled.Groups, "Testers") {
                         FlowRow(
@@ -181,8 +182,11 @@ fun AboutScreen(onBack: () -> Unit) {
                     AboutRow(Icons.Filled.Gavel, "GNU General Public License v3", "gnu.org", onClick = { open(GPL_URL) })
                 }
 
-                TextButton(onClick = { showImprint = true }, modifier = Modifier.padding(top = 16.dp).align(Alignment.CenterHorizontally)) {
-                    Text("Imprint")
+                // readable without an account
+                FlowRow(horizontalArrangement = Arrangement.Center, modifier = Modifier.fillMaxWidth().padding(top = 16.dp)) {
+                    TextButton(onClick = LocalOpenTerms.current) { Text("Terms of use") }
+                    TextButton(onClick = onOpenPrivacy) { Text("Privacy policy") }
+                    TextButton(onClick = { showImprint = true }) { Text("Imprint") }
                 }
             }
         }

@@ -874,8 +874,9 @@ private fun PlusMenu(busy: Boolean, onNew: () -> kotlin.Unit, onJoinByCode: () -
 
 @Composable
 private fun ColumnScope.PrivacyFooter(onOpenPrivacy: () -> kotlin.Unit) {
-    TextButton(onClick = onOpenPrivacy, modifier = Modifier.align(Alignment.CenterHorizontally)) {
-        Text("Privacy policy", style = MaterialTheme.typography.bodySmall)
+    Row(Modifier.align(Alignment.CenterHorizontally)) {
+        TextButton(onClick = LocalOpenTerms.current) { Text("Terms of use", style = MaterialTheme.typography.bodySmall) }
+        TextButton(onClick = onOpenPrivacy) { Text("Privacy policy", style = MaterialTheme.typography.bodySmall) }
     }
 }
 
@@ -888,11 +889,12 @@ private fun LoginForm(
     onForgotPassword: () -> kotlin.Unit,
     onSubmit: (String, String, String?, Boolean) -> kotlin.Unit,
 ) {
-    var name by remember { mutableStateOf("") }
+    // saveable: reading the linked terms leaves this screen; the password is never saved
+    var name by rememberSaveable { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
-    var email by remember { mutableStateOf("") }
-    var adult by remember { mutableStateOf(false) }
-    var readPrivacy by remember { mutableStateOf(false) }
+    var email by rememberSaveable { mutableStateOf("") }
+    var adult by rememberSaveable { mutableStateOf(false) }
+    var acceptTerms by rememberSaveable { mutableStateOf(false) }
     OutlinedTextField(
         name,
         { name = it.trim() },
@@ -926,23 +928,28 @@ private fun LoginForm(
         Text("I am 16 or older")
     }
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Checkbox(checked = readPrivacy, onCheckedChange = { readPrivacy = it })
+        Checkbox(checked = acceptTerms, onCheckedChange = { acceptTerms = it })
         val openRules = LocalOpenRules.current
+        val openTerms = LocalOpenTerms.current
         val linkStyle = TextLinkStyles(SpanStyle(color = MaterialTheme.colorScheme.primary, textDecoration = TextDecoration.Underline))
         // one paragraph that wraps; the links open their screens, the rest of the text toggles the box
         Text(
             buildAnnotatedString {
                 append("I accept the ")
-                withLink(LinkAnnotation.Clickable("rules", linkStyle) { openRules() }) { append("rules") }
+                withLink(LinkAnnotation.Clickable("terms", linkStyle) { openTerms() }) { append("terms of use") }
                 append(" and the ")
+                withLink(LinkAnnotation.Clickable("rules", linkStyle) { openRules() }) { append("rules") }
+                append(". The ")
+                // told, not accepted: a privacy policy is information, no contract
                 withLink(LinkAnnotation.Clickable("privacy", linkStyle) { onOpenPrivacy() }) { append("privacy policy") }
+                append(" says what we store.")
             },
-            modifier = Modifier.weight(1f).clickable { readPrivacy = !readPrivacy },
+            modifier = Modifier.weight(1f).clickable { acceptTerms = !acceptTerms },
         )
     }
     OutlinedButton(
         onClick = { onSubmit(name, password, email.takeIf { mailOn && it.isNotEmpty() }, true) },
-        enabled = enabled && name.isNotEmpty() && password.isNotEmpty() && adult && readPrivacy,
+        enabled = enabled && name.isNotEmpty() && password.isNotEmpty() && adult && acceptTerms,
         modifier = Modifier.fillMaxWidth(),
     ) { Text("Register") }
 }

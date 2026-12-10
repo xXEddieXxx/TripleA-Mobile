@@ -47,7 +47,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -288,16 +292,16 @@ fun ForgotPasswordScreen(onBack: () -> Unit, onLoggedIn: () -> Unit) {
     }
 }
 
-/** The bundled privacy policy, a copy of the server's PRIVACY.md. */
+/** A bundled legal text: `privacy.md` (a copy of the server's PRIVACY.md) or `terms.md`. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun PrivacyScreen(onBack: () -> Unit) {
+fun LegalScreen(title: String, asset: String, onBack: () -> Unit) {
     val context = LocalContext.current
-    val blocks = remember { markdownBlocks(context.assets.open("privacy.md").bufferedReader().use { it.readText() }) }
+    val blocks = remember(asset) { markdownBlocks(context.assets.open(asset).bufferedReader().use { it.readText() }) }
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Privacy policy") },
+                title = { Text(title) },
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "back") } },
             )
         },
@@ -309,7 +313,7 @@ fun PrivacyScreen(onBack: () -> Unit) {
                     '2' -> Text(text, style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(top = 12.dp))
                     '3' -> Text(text, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp))
                     '>' -> Text(text, fontStyle = FontStyle.Italic, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    '-' -> Row { Text("•  "); Text(text) }
+                    '-' -> Row { Text("•  "); Text(withBold(text)) }
                     else -> Text(text)
                 }
             }
@@ -317,8 +321,13 @@ fun PrivacyScreen(onBack: () -> Unit) {
     }
 }
 
+/** [text] with its `**bold**` parts in bold. */
+private fun withBold(text: String) = buildAnnotatedString {
+    text.split("**").forEachIndexed { i, part -> if (i % 2 == 1) withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(part) } else append(part) }
+}
+
 /**
- * The few Markdown forms PRIVACY.md uses, as (kind, text): '1' to '3' a heading of that level, '>' a quote,
+ * The few Markdown forms the legal texts use, as (kind, text): '1' to '3' a heading of that level, '>' a quote,
  * '-' a list item, 'p' a paragraph. Wrapped lines are joined with a space.
  */
 internal fun markdownBlocks(markdown: String): List<Pair<Char, String>> {

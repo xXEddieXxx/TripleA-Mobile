@@ -1,5 +1,7 @@
 package org.triplea.mobile.online.client
 
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
 import mockwebserver3.Dispatcher
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
@@ -118,6 +120,24 @@ class ServerApiTest {
     }
 
     @Test
+    fun `a logout ends the login on the server, and here even when the server refuses`() {
+        // an older server knows no such route
+        for (status in listOf(204, 404)) {
+            store.tokens = TokensDto("a1", "r1", 900, "alice")
+            server.enqueue(MockResponse.Builder().code(status).build())
+            api.logout()
+            assertThat(store.tokens).isNull()
+            val request = server.takeRequest()
+            assertThat(request.url.encodedPath).isEqualTo("/auth/logout")
+            assertThat(request.body!!.utf8()).isEqualTo("""{"refreshToken":"r1"}""")
+        }
+        store.tokens = TokensDto("a1", "r1", 900, "alice")
+        server.close()
+        api.logout()
+        assertThat(store.tokens).isNull()
+    }
+
+    @Test
     fun `a 401 refreshes once and retries with the new token`() {
         store.tokens = TokensDto("a1", "r1", 900, "alice")
         server.enqueue(json(401, """{"error":"expired"}"""))
@@ -169,9 +189,26 @@ class ServerApiTest {
     }
 
     @Test
+    fun `a logout during a refresh also ends the login the refresh brings`() {
+        val ended = LinkedBlockingQueue<String>()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest) = when (request.url.encodedPath) {
+                "/auth/refresh" -> json(200, tokens("a2", "r2")).also { api.logout() }
+                "/auth/logout" -> MockResponse.Builder().code(204).build().also { ended += request.body!!.utf8() }
+                else -> json(401, """{"error":"expired"}""")
+            }
+        }
+        store.tokens = TokensDto("a1", "r1", 900, "alice")
+        assertThatThrownBy { api.games() }.hasMessage("please log in again")
+        assertThat(List(2) { ended.poll(5, TimeUnit.SECONDS) }).containsExactlyInAnyOrder("""{"refreshToken":"r1"}""", """{"refreshToken":"r2"}""")
+    }
+
+    @Test
     fun `a logout during a password change or rename stays a logout`() {
         server.dispatcher = object : Dispatcher() {
-            override fun dispatch(request: RecordedRequest) = json(200, tokens("a2", "r2")).also { api.logout() }
+            // not at the logout's own request, which comes later, in the background
+            override fun dispatch(request: RecordedRequest) =
+                json(200, tokens("a2", "r2")).also { if (request.url.encodedPath != "/auth/logout") api.logout() }
         }
 
         store.tokens = TokensDto("a1", "r1", 900, "alice")
