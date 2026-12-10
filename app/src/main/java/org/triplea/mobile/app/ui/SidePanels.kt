@@ -73,6 +73,7 @@ import androidx.compose.ui.unit.dp
 import games.strategy.engine.data.Territory
 import games.strategy.engine.data.Unit
 import org.triplea.mobile.app.game.BattleState
+import org.triplea.mobile.app.game.EffectMarker
 import org.triplea.mobile.app.game.GameStatus
 import org.triplea.mobile.app.game.HistoryBlock
 import org.triplea.mobile.app.game.ObjectiveLine
@@ -89,6 +90,43 @@ import org.triplea.mobile.app.render.ImageCache
  * built from.
  */
 
+/** A territory effect's image, null without one. */
+@Composable
+internal fun rememberEffectImage(effect: EffectMarker, images: ImageCache): Bitmap? =
+    remember(effect.name, images) { images.getNow(effect.imagePaths.last(), effect.imagePaths) }
+
+/** Some maps draw an effect as a wide strip with its rules as text (about 256x32): unreadable at icon size. */
+internal fun isStrip(image: Bitmap) = image.width > image.height * 2
+
+/**
+ * Terrain and weather effects of a territory with what they do, as the desktop's territory panel shows them: an icon
+ * beside the text, a strip (see [isStrip]) above it at full width.
+ */
+@Composable
+internal fun TerritoryEffects(effects: List<EffectMarker>, images: ImageCache, iconSize: Dp) {
+    effects.forEach { effect ->
+        val image = rememberEffectImage(effect, images)
+        val strip = image != null && isStrip(image)
+        Column(Modifier.padding(top = 4.dp)) {
+            if (image != null && strip) {
+                Image(image.asImageBitmap(), contentDescription = effect.name, contentScale = ContentScale.FillWidth, modifier = Modifier.widthIn(max = 480.dp).fillMaxWidth())
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (image != null && !strip) {
+                    Image(image.asImageBitmap(), contentDescription = effect.name, modifier = Modifier.size(iconSize))
+                    Spacer(Modifier.width(8.dp))
+                }
+                Column {
+                    Text(effect.name, style = MaterialTheme.typography.labelLarge)
+                    if (effect.summary.isNotBlank()) {
+                        Text(effect.summary, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+        }
+    }
+}
+
 /** The units of the selected territory with icons, or a hint when nothing is selected. */
 @Composable
 internal fun TerritoryDetails(territory: TerritorySnapshot?, images: ImageCache) {
@@ -98,22 +136,7 @@ internal fun TerritoryDetails(territory: TerritorySnapshot?, images: ImageCache)
                 if (territory.isWater) territory.name else "${territory.name} (${territory.ownerName})",
                 style = MaterialTheme.typography.labelLarge,
             )
-            // terrain and weather effects of the territory, as the desktop's territory panel shows them
-            territory.effects.forEach { effect ->
-                val icon = remember(effect.name, images) { images.getNow(effect.imagePaths.last(), effect.imagePaths) }
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
-                    if (icon != null) {
-                        Image(icon.asImageBitmap(), contentDescription = effect.name, modifier = Modifier.size(24.dp))
-                        Spacer(Modifier.width(8.dp))
-                    }
-                    Column {
-                        Text(effect.name, style = MaterialTheme.typography.labelLarge)
-                        if (effect.summary.isNotBlank()) {
-                            Text(effect.summary, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    }
-                }
-            }
+            TerritoryEffects(territory.effects, images, iconSize = 24.dp)
             if (territory.stacks.isEmpty()) {
                 Text("No units", style = MaterialTheme.typography.bodySmall)
             } else {
