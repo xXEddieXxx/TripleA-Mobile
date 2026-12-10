@@ -65,8 +65,8 @@ const val SOURCE_URL = "https://github.com/xXEddieXxx/TripleA-Mobile"
 private const val UPSTREAM_URL = "https://github.com/triplea-game/triplea"
 private const val GPL_URL = "https://www.gnu.org/licenses/gpl-3.0.html"
 
-/** German on purpose: the notice German law asks of the operator. */
-private const val IMPRINT = "Eddie Endisch\nMühlenschleide 30\n41363 Jüchen\nDeutschland\n\nKontakt\nE-Mail: $SUPPORT_EMAIL"
+/** The operator's details ("Impressum"), which German law asks for. */
+private const val IMPRINT = "Eddie Endisch\nMühlenschleide 30\n41363 Jüchen\nGermany\n\nContact\nE-mail: $SUPPORT_EMAIL"
 
 private val TESTERS =listOf("Locke", "Gammer1", "MinotaurLP", "Karl582003", "Panella")
 
@@ -100,7 +100,7 @@ fun AboutScreen(onBack: () -> Unit) {
     var versionTaps by rememberSaveable { mutableIntStateOf(0) }
     var showImprint by rememberSaveable { mutableStateOf(false) }
     if (showImprint) {
-        AppDialog(title = "Impressum", onDismiss = { showImprint = false }, buttons = {}) {
+        AppDialog(title = "Imprint", onDismiss = { showImprint = false }, buttons = {}) {
             // selectable: to copy the address
             SelectionContainer(Modifier.verticalScroll(rememberScrollState())) { Text(IMPRINT, style = MaterialTheme.typography.bodyLarge) }
         }
@@ -182,7 +182,7 @@ fun AboutScreen(onBack: () -> Unit) {
                 }
 
                 TextButton(onClick = { showImprint = true }, modifier = Modifier.padding(top = 16.dp).align(Alignment.CenterHorizontally)) {
-                    Text("Impressum")
+                    Text("Imprint")
                 }
             }
         }
