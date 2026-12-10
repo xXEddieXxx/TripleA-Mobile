@@ -79,6 +79,8 @@ class TerritorySnapshot(
     val puY: Int?,
     val drawName: Boolean,
     val effects: List<EffectMarker> = emptyList(),
+    /** The desktop's map markers here: convoy and kamikaze flags, blockade, capitol flag, victory city (top left at x/y). */
+    val markers: List<EffectMarker> = emptyList(),
 )
 
 /** A national objective of one nation: what it asks for, what it pays, and whether it is met now. */
@@ -172,6 +174,12 @@ class MapSnapshot(
     val showEffectMarkers: Boolean = false,
     /** The national objectives of every nation with their current state; empty when the map has none. */
     val objectives: List<ObjectiveLine> = emptyList(),
+    /** decorations.txt: images from misc/ at fixed points (top left). */
+    val decorations: List<EffectMarker> = emptyList(),
+    /** map.showResources: PU values are part of the map, as images from PUs/<n>.png where the map has them. */
+    val drawResources: Boolean = true,
+    /** map.drawNamesFromTopLeft: name_place/pu_place points are the top of the text or image, not its baseline. */
+    val namesFromTopLeft: Boolean = false,
 ) {
     val byName: Map<String, TerritorySnapshot> = territories.associateBy { it.name }
 
@@ -254,6 +262,7 @@ class MapSnapshot(
             val stats = ArrayList<PlayerStats>()
             var hasVictoryCities = false
             val drawNames = mapData.drawTerritoryNames()
+            val seaNames = mapData.drawSeaZoneNames()
             val useEffectMarkers = runCatching { mapData.useTerritoryEffectMarkers() }.getOrDefault(false)
             val outlines = outlineCache.computeIfAbsent(mapData) { java.util.concurrent.ConcurrentHashMap() }
             gameData.acquireReadLock().use {
@@ -287,7 +296,8 @@ class MapSnapshot(
                         else -> mapData.getPlayerColor(owner.name).rgb
                     }
                     val center = mapData.getCenter(name)
-                    val production = if (territory.isWater) 0 else TerritoryAttachment.getProduction(territory)
+                    // sea zones too: a convoy center's PUs are drawn like the desktop's
+                    val production = TerritoryAttachment.getProduction(territory)
                     val victoryCity = TerritoryAttachment.get(territory).map { it.victoryCity }.orElse(0) > 0
                     if (victoryCity) hasVictoryCities = true
                     val namePoint = mapData.getNamePlacementPoint(territory).orElse(null)
@@ -364,8 +374,9 @@ class MapSnapshot(
                         nameY = namePoint?.y,
                         puX = puPoint?.x,
                         puY = puPoint?.y,
-                        drawName = drawNames && mapData.shouldDrawTerritoryName(name),
+                        drawName = drawNames && mapData.shouldDrawTerritoryName(name) && (!territory.isWater || seaNames),
                         effects = effects,
+                        markers = runCatching { markersOf(gameData, mapData, territory) }.getOrDefault(emptyList()),
                     )
                 }
                 stats += computeStats(gameData)
@@ -395,7 +406,40 @@ class MapSnapshot(
                 }
             }
             val objectives = if (live) gameData.acquireReadLock().use { readObjectives(session) } else emptyList()
-            return MapSnapshot(version, territories, battleSites, stats, hasVictoryCities, history, relationships, hasPolitics, hasUserActions, useEffectMarkers, objectives)
+            val decorations = runCatching {
+                mapData.decorations.flatMap { (file, points) -> points.map { EffectMarker(file, it.x, it.y, listOf("misc/$file"), "") } }
+            }.getOrDefault(emptyList())
+            return MapSnapshot(
+                version, territories, battleSites, stats, hasVictoryCities, history, relationships, hasPolitics, hasUserActions,
+                useEffectMarkers, objectives, decorations, mapData.drawResources(), mapData.drawNamesFromTopLeft(),
+            )
+        }
+
+        /** The desktop TileManager.drawTerritory markers: image paths in the order FlagIconImageFactory tries them. */
+        private fun markersOf(gameData: GameData, mapData: MapData, territory: Territory): List<EffectMarker> {
+            fun flag(player: GamePlayer, suffix: String) = listOf("flags/${player.name}$suffix.gif", "flags/${player.name}$suffix.png")
+            fun marker(kind: String, point: org.triplea.geom.Point, paths: List<String>) = EffectMarker(kind, point.x, point.y, paths, "")
+            val ta = TerritoryAttachment.get(territory).orElse(null) ?: return emptyList()
+            val markers = ArrayList<EffectMarker>()
+            if (territory.isWater) {
+                if (ta.kamikazeZone) {
+                    val owner = if (Properties.getKamikazeSuicideAttacksDoneByCurrentTerritoryOwner(gameData.properties)) territory.owner
+                    else ta.originalOwner.orElse(gameData.playerList.nullPlayer)
+                    markers += marker("kamikaze", mapData.getKamikazeMarkerLocation(territory), flag(owner, "_fade"))
+                }
+                if (ta.blockadeZone) markers += marker("blockade", mapData.getBlockadePlacementPoint(territory), listOf("misc/blockade.png"))
+                // convoy routes and convoy centers (sea zones with production)
+                if (ta.convoyRoute || ta.production > 0) {
+                    val paths = if (mapData.useNationConvoyFlags()) flag(territory.owner, "_convoy") else flag(territory.owner, "")
+                    markers += marker("convoy", mapData.getConvoyMarkerLocation(territory), paths)
+                }
+            }
+            if (ta.isCapital && mapData.drawCapitolMarkers()) {
+                val capitalOf = gameData.playerList.getPlayerId(ta.capitalOrThrow)
+                if (capitalOf != null) markers += marker("capitol", mapData.getCapitolMarkerLocation(territory), listOf("flags/${capitalOf.name}_large.png"))
+            }
+            if (ta.victoryCity != 0) markers += marker("vc", mapData.getVcPlacementPoint(territory), listOf("misc/vc.png"))
+            return markers
         }
 
         private const val MAX_HISTORY_BLOCKS = 300
