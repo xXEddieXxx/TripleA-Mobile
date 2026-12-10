@@ -55,7 +55,6 @@ import androidx.compose.foundation.layout.exclude
 import androidx.compose.foundation.layout.onConsumedWindowInsetsChanged
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -1720,29 +1719,7 @@ fun GameScreen(onQuit: () -> kotlin.Unit, onOpenForum: (GameThread) -> kotlin.Un
     // orientation, text size and layout changes made inside them
     if (showChat && chatChannel != null) {
         BackHandler { showChat = false }
-        // a panel in the game's own window, not a sheet: a sheet's window got no keyboard insets in the fullscreen
-        // game, so its text field sat behind the keyboard; here imePadding lifts it above the keyboard
-        Box(
-            Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.32f))
-                .clickable(interactionSource = null, indication = null, onClickLabel = "close chat") { showChat = false }
-                .imePadding(),
-        ) {
-            Surface(
-                shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                // takes its own taps: only one on the dimmed game around it closes the chat
-                modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().heightIn(max = 400.dp).fillMaxHeight()
-                    .clickable(interactionSource = null, indication = null) {},
-            ) {
-                ChatPanel(
-                    channel = chatChannel,
-                    me = me,
-                    // the game hides the system bars: a fixed bottom margin keeps the field clear of the gesture area
-                    modifier = Modifier.fillMaxSize().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 24.dp),
-                    quick = listOf("Good luck", "Well played", "Thanks", "One moment"),
-                )
-            }
-        }
+        GameChatSheet(chatChannel, me) { showChat = false }
     }
     if (showPlayers && gameInfo != null) PlayersSheet(gameInfo, status.playerName, images) { showPlayers = false }
     if (showOrders && session is OnlineSession) StandingOrdersSheet(session, autoCasualties = gameInfo?.autoCasualties == true) { showOrders = false }

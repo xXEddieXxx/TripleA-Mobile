@@ -457,7 +457,11 @@ the game; a human seat on a phone is played through JSON messages (`protocol/`):
   login or Online visit and on a new token, and `DELETE /me/devices/{token}` on logout (the server's
   `devices` table keeps the newest 10 tokens per account; the server sends only with `FCM_CREDENTIALS`,
   the path of the Firebase service-account key). Notification channels: `turns` ("Your turn") and
-  `battle` ("Battle decisions", high importance). In front with the social socket open no notification
+  `battle` ("Battle decisions", high importance), `lobby` (quiet) and `invites` ("Invitations", high
+  importance). An invitation (the creator gives a friend a seat: `SeatDto.invited` until that friend's
+  Ready) is pushed as `lobby_invite`, shown by `Social` when its `LobbyUpdate` arrives over an open
+  socket, or found by `TurnCheckWorker`; `TurnCheckWorker.newInvitation` keeps the last two from showing
+  it twice. The Games tab lists it on top with Decline (leaves the seat). In front with the social socket open no notification
   is shown. A tap opens the game through `MainActivity.EXTRA_GAME_ID`, `NavArgs.pendingGame` and
   `OnlineScreen.open(id)`; with a live local game running it first asks "Leave this game to decide?"
   (nothing is quit before the answer). Notifications of the same game on different channels do not
@@ -496,7 +500,7 @@ the game; a human seat on a phone is played through JSON messages (`protocol/`):
   server's answers go through `RemoteHumanUi` like any other. Details in the server README.
   Lobby option "Automatic casualties" (`autoCasualties` in `CreateGameRequest`, `UpdateGameRequest`,
   `GameInfoDto`; default on, #47): the server answers every out-of-turn casualty choice at once by the
-  player's casualty order, or cheapest first, whatever the defender mode. The setup's "More" dialog shows it
+  player's casualty order, or cheapest first, whatever the defender mode. The game settings' "More options" dialog shows it
   as a switch (read-only for everyone but the creator in the lobby, like its other switches).
   Pushes: "Your turn" (kind `turn`) for the first question of a turn while offline; every other question
   push has kind `decision` (battle channel) and its reason as title ("Choose casualties in X", "Retreat

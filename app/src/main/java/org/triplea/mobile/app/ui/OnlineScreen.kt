@@ -35,6 +35,7 @@ import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.takeOrElse
+import org.triplea.mobile.app.AppServices
 import org.triplea.mobile.app.online.LobbyFilter
 import org.triplea.mobile.protocol.TimeControlDto
 import androidx.compose.foundation.layout.Arrangement
@@ -436,11 +437,15 @@ fun OnlineScreen(
                 RenameScreen(enabled = !busy) { newName -> run { it.rename(newName) } }
                 return@Column
             }
-            val myTurns = games.count { isMyTurn(it, me) }
+            val waitingForMe = games.count { isMyTurn(it, me) || LobbyLists.invites(it, me) }
+            // seen here: no notification for these any more
+            LaunchedEffect(games) {
+                withContext(Dispatchers.IO) { games.filter { LobbyLists.invites(it, me) }.forEach { TurnCheckWorker.newInvitation(context, it.id, invited = true) } }
+            }
             val friendNews = friends.count { it.status == "incoming" } + friends.sumOf { f -> f.channel?.let { unread[it] } ?: 0 }
             NotificationsOffBanner()
             PrimaryTabRow(selectedTabIndex = tab) {
-                OnlineTab(tab == 0, "Games", myTurns, "your turn") { tab = 0 }
+                OnlineTab(tab == 0, "Games", waitingForMe, "waiting for you") { tab = 0 }
                 OnlineTab(tab == 1, "Lobby", 0, "") { tab = 1 }
                 OnlineTab(tab == 2, "Friends", friendNews, "new") { tab = 2 }
             }
@@ -457,7 +462,10 @@ fun OnlineScreen(
             ) {
             Column(Modifier.fillMaxSize()) {
             when (tab) {
-                0 -> GamesTab(games, me, previews, busy, onNew = { onOpenSetup(null) }, onJoinByCode = { showJoinByCode = true }) { game ->
+                0 -> GamesTab(
+                    games, me, previews, busy, onNew = { onOpenSetup(null) }, onJoinByCode = { showJoinByCode = true },
+                    onDecline = { game -> change { server -> LobbyLists.invitedSeats(game, me).forEach { server.leave(game.id, it) } } },
+                ) { game ->
                     if (game.status == "lobby") onOpenSetup(game.id) else open(game.id, known = game)
                 }
                 1 -> LobbyTab(
@@ -538,8 +546,36 @@ private fun OnlineTab(selected: Boolean, label: String, count: Int, what: String
 
 private fun isMyTurn(game: GameInfoDto, me: String) = game.status == "running" && game.turn?.let { !it.ai && it.username == me } == true
 
+/** A friend gave me a seat in their lobby game: Open shows its lobby, where Ready accepts; Decline gives the seat back. */
+@Composable
+private fun InvitationCard(game: GameInfoDto, me: String, preview: Path?, enabled: Boolean, onDecline: () -> kotlin.Unit, onOpen: () -> kotlin.Unit) {
+    val nations = LobbyLists.invitedSeats(game, me)
+    Card(
+        Modifier.fillMaxWidth().clickable(enabled = enabled, onClickLabel = "open the lobby", onClick = onOpen),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+    ) {
+        Column(Modifier.padding(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                MapThumb(preview, 64.dp)
+                Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                    Text("${game.creator} invites you", style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        "${game.title ?: game.gameName} · you play ${nations.joinToString { displayName(it) }}",
+                        style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                nations.firstOrNull()?.let { NationFlag(AppServices.engineImages, it, 36.dp) }
+            }
+            Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = onDecline, enabled = enabled) { Text("Decline") }
+                Button(onClick = onOpen, enabled = enabled, modifier = Modifier.weight(1f)) { Text("Open lobby") }
+            }
+        }
+    }
+}
+
 /**
- * My games in sections: my turn first (least time left first), then waiting, in setup, finished and archived (both
+ * My games in sections: invitations, my turn (least time left first), then waiting, in setup, finished and archived (both
  * folded). A long press archives a game; the archive is this device's only, and a new turn of mine takes a game out of it.
  */
 @Composable
@@ -550,6 +586,7 @@ private fun ColumnScope.GamesTab(
     busy: Boolean,
     onNew: () -> kotlin.Unit,
     onJoinByCode: () -> kotlin.Unit,
+    onDecline: (GameInfoDto) -> kotlin.Unit,
     onOpen: (GameInfoDto) -> kotlin.Unit,
 ) {
     var showFinished by rememberSaveable { mutableStateOf(false) }
@@ -564,16 +601,16 @@ private fun ColumnScope.GamesTab(
         prefs.edit { putStringSet("games", entries.mapTo(HashSet()) { (id, turn) -> "$id|$turn" }) }
     }
     fun turnOf(game: GameInfoDto) = if (isMyTurn(game, me)) game.turnSince?.toString().orEmpty() else ""
-    // a new turn of mine brings a game back; games the server no longer lists are dropped (none before the first load)
+    // a new turn of mine or an invitation brings a game back; games the server no longer lists are dropped (none before the first load)
     LaunchedEffect(games) {
         if (games.isEmpty()) return@LaunchedEffect
-        val keep = archived.filter { (id, turn) -> games.any { it.id == id && (!isMyTurn(it, me) || turnOf(it) == turn) } }
+        val keep = archived.filter { (id, turn) -> games.any { it.id == id && !LobbyLists.invites(it, me) && (!isMyTurn(it, me) || turnOf(it) == turn) } }
         if (keep != archived) saveArchive(keep)
     }
     val (inArchive, shown) = games.partition { it.id in archived }
     val running = shown.filter { it.status == "running" }
     val (mine, waiting) = running.partition { isMyTurn(it, me) }
-    val setup = shown.filter { it.status == "lobby" }
+    val (invitations, setup) = shown.filter { it.status == "lobby" }.partition { LobbyLists.invites(it, me) }
     val done = shown.filter { it.status != "running" && it.status != "lobby" }
     @Composable
     fun card(game: GameInfoDto) {
@@ -607,6 +644,10 @@ private fun ColumnScope.GamesTab(
                     }
                 }
                 if (open) items(list, key = { it.id }) { game -> card(game) }
+            }
+            if (invitations.isNotEmpty()) item(key = "hInvitations") { Heading("Invitations · ${invitations.size}") }
+            items(invitations, key = { it.id }) { game ->
+                InvitationCard(game, me, previews[game.mapName], enabled = !busy, onDecline = { onDecline(game) }) { onOpen(game) }
             }
             section("Your turn", mine.sortedBy { it.turnSince ?: Long.MAX_VALUE })
             section("Waiting", waiting)

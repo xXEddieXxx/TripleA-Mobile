@@ -3,6 +3,7 @@ package org.triplea.mobile.app.online
 import android.os.Handler
 import android.os.Looper
 import android.widget.Toast
+import androidx.core.app.NotificationManagerCompat
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.concurrent.thread
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -90,6 +91,10 @@ object Social {
     /** Each accepted friend's private chat channel, from the last friends list; null until one is loaded. */
     private val _channels = MutableStateFlow<Map<String, String>?>(null)
     val channels = _channels.asStateFlow()
+
+    /** The friends online in the last friends list; [presence] has the changes since. */
+    private val _onlineFriends = MutableStateFlow<Set<String>>(emptySet())
+    val onlineFriends = _onlineFriends.asStateFlow()
 
     /**
      * Open defender notices by (game id, question id), from DefenderNotice until DefenderNoticeClosed; the banner above
@@ -226,6 +231,7 @@ object Social {
         _notices.value = emptyMap()
         _unread.value = emptyMap()
         _channels.value = null
+        _onlineFriends.value = emptySet()
     }
 
     /** A moderation notice from the social socket or a game socket (the server sends one from while offline to the first). */
@@ -259,6 +265,14 @@ object Social {
             is ModerationNotice -> onModerationNotice(message)
             is Presence -> _presence.update { it + (message.username to message.online) }
             is LobbyUpdate -> {
+                // the server pushes an invitation only to users without a connection: with one, this is the notice
+                val me = AppSettings.tokens.tokens?.username.orEmpty()
+                val context = AppServices.appContext
+                val invited = !message.deleted && LobbyLists.invites(message.game, me)
+                // not remembered while notifications are off, so the turn check shows it once they are on
+                if ((!invited || NotificationManagerCompat.from(context).areNotificationsEnabled()) && TurnCheckWorker.newInvitation(context, message.game.id, invited)) {
+                    Notifications.invitation(context, message.game, me)
+                }
                 // a full buffer (64 behind) drops one: reload then, rather than show a list that is wrong
                 if (!_gameUpdates.tryEmit(message)) _lobbyVersion.update { it + 1 }
             }
@@ -302,6 +316,7 @@ object Social {
         val accepted = friends.filter { it.channel != null }
         _channels.value = accepted.associate { it.username to it.channel!! }
         _unread.value = accepted.associate { it.channel!! to it.unread }
+        _onlineFriends.value = accepted.filter { it.online }.mapTo(HashSet()) { it.username }
     }
 
     /**
@@ -312,6 +327,8 @@ object Social {
         start(server)
         val started = generation
         if (!refresh && _channels.value != null) return
+        // changes missed while the socket was down: the fresh list knows better
+        resetPresence()
         val friends = server.friends()
         synchronized(this) { if (generation == started) friendsLoaded(friends) }
     }

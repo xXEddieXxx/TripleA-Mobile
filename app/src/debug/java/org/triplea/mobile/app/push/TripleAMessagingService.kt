@@ -7,6 +7,7 @@ import org.triplea.mobile.app.AppSettings
 import org.triplea.mobile.app.online.Notifications
 import org.triplea.mobile.app.online.OnlineApi
 import org.triplea.mobile.app.online.Social
+import org.triplea.mobile.app.online.TurnCheckWorker
 
 /**
  * FCM in debug builds. In the background the system shows the server's notification itself (its tap carries the data
@@ -28,8 +29,11 @@ class TripleAMessagingService : FirebaseMessagingService() {
         val channel = when (message.data["kind"]) {
             "turn", "game_start" -> Notifications.TURNS
             "lobby_join", "lobby_ready" -> Notifications.LOBBY
+            "lobby_invite" -> Notifications.INVITES
             else -> Notifications.BATTLE
         }
+        // the turn check need not tell it again
+        if (channel == Notifications.INVITES) TurnCheckWorker.newInvitation(this, gameId, invited = true)
         Notifications.show(this, channel, gameId, notification.title.orEmpty(), notification.body.orEmpty(), gameId)
     }
 

@@ -15,13 +15,14 @@ import java.util.concurrent.TimeUnit
 import org.slf4j.LoggerFactory
 import org.triplea.mobile.app.AppSettings
 import org.triplea.mobile.app.game.GameController
+import org.triplea.mobile.app.push.PushPlatform
 
 /**
  * Polls GET /me/turns every 15 minutes (WorkManager's minimum, only on a network, only while logged in)
  * and shows one notification per game (a tap opens that game) whose waiting question is new since the last check (questions
  * are kept per game in prefs). The game open on the screen is skipped. Unread private messages give one
  * "New message from <name>" per friend whose unread count rose since the last check (every check saves the
- * counts; reading the chat in the app resets that friend's count to 0).
+ * counts; reading the chat in the app resets that friend's count to 0). An invitation to a lobby game is shown once.
  */
 class TurnCheckWorker(context: Context, params: WorkerParameters) : Worker(context, params) {
     override fun doWork(): Result {
@@ -59,7 +60,7 @@ class TurnCheckWorker(context: Context, params: WorkerParameters) : Worker(conte
             val kept = senders?.filter { now[DM + it.username] == notified[DM + it.username] }.orEmpty()
             prefs.edit(commit = true) {
                 val waiting = turns.map { it.gameId }.toSet()
-                now.keys.filter { !it.startsWith(DM) && it !in waiting }.forEach { remove(it) }
+                now.keys.filter { !it.startsWith(DM) && !it.startsWith(INVITE) && it !in waiting }.forEach { remove(it) }
                 turns.forEach { putLong(it.gameId, it.questionId) }
                 if (senders != null) {
                     val unread = senders.map { DM + it.username }.toSet()
@@ -73,8 +74,19 @@ class TurnCheckWorker(context: Context, params: WorkerParameters) : Worker(conte
         freshSenders.forEach {
             Notifications.show(applicationContext, Notifications.TURNS, DM + it.username, "New message from ${it.username}", "${it.unread} unread")
         }
-        if (fresh.isEmpty()) return Result.success()
-        val names = runCatching { api.games().associate { it.id to it.gameName } }.getOrDefault(emptyMap())
+        val games = runCatching { api.games() }.getOrNull()
+        val me = AppSettings.tokens.tokens?.username.orEmpty()
+        if (games != null) {
+            val invited = games.filter { LobbyLists.invites(it, me) }
+            // withdrawn or answered: the next invitation to that game counts as new again
+            notified.keys.filter { it.startsWith(INVITE) }.map { it.removePrefix(INVITE) }.filter { id -> invited.none { it.id == id } }
+                .forEach { newInvitation(applicationContext, it, invited = false) }
+            invited.filter { newInvitation(applicationContext, it.id, invited = true) }.forEach {
+                // with push this device rang already (the system shows those without telling the app): no second sound
+                Notifications.invitation(applicationContext, it, me, silent = PushPlatform.currentToken(applicationContext) != null)
+            }
+        }
+        val names = games.orEmpty().associate { it.id to it.gameName }
         fresh.forEach {
             Notifications.show(
                 applicationContext,
@@ -94,6 +106,8 @@ class TurnCheckWorker(context: Context, params: WorkerParameters) : Worker(conte
         private const val PREFS = "turn-check"
         /** Prefs key and notification tag prefix of a private-chat sender (game ids never start with it). */
         private const val DM = "dm:"
+        /** Prefs key prefix of a lobby game whose invitation was shown. */
+        private const val INVITE = "invite:"
         /** Guards the check's read-compare-write of the prefs against markRead and stop. */
         private val LOCK = Any()
 
@@ -114,6 +128,15 @@ class TurnCheckWorker(context: Context, params: WorkerParameters) : Worker(conte
         /** The user read [username]'s private chat: their next message counts as new again. */
         fun markRead(context: Context, username: String) {
             synchronized(LOCK) { context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit(commit = true) { remove(DM + username) } }
+        }
+
+        /** Remembers whether the user is [invited] to lobby game [gameId]; true if they are and this was not known yet. */
+        fun newInvitation(context: Context, gameId: String, invited: Boolean): Boolean = synchronized(LOCK) {
+            val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            // logged out meanwhile: stop() cleared the prefs
+            if (AppSettings.tokens.tokens == null || prefs.contains(INVITE + gameId) == invited) return false
+            prefs.edit(commit = true) { if (invited) putBoolean(INVITE + gameId, true) else remove(INVITE + gameId) }
+            invited
         }
 
         /** Debug menu: one check now. */

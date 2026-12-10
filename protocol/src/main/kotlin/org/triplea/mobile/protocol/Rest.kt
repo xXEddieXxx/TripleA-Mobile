@@ -54,6 +54,8 @@ data class SeatDto(
     val ready: Boolean = false,
     val resigned: Boolean = false,
     val team: String? = null,
+    /** v4 (lobby games): the creator gave this seat to [username], who has not pressed Ready since. */
+    val invited: Boolean = false,
 )
 
 /**

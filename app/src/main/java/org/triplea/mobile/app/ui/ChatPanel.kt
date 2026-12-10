@@ -20,8 +20,27 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Surface
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.animation.core.animate
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import kotlin.math.abs
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -61,14 +80,16 @@ import org.triplea.mobile.protocol.ChatMessage
 /**
  * The chat of [channel] (online mode): history, live messages, a text field and optional [quick]
  * messages. Long-pressing someone else's message offers Block and Report, and their profile with [onOpenProfile].
+ * Without [rulesButton] the caller links the rules.
  */
-@OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ChatPanel(
     channel: String,
     me: String,
     modifier: Modifier = Modifier,
     quick: List<String> = emptyList(),
+    rulesButton: Boolean = true,
     onOpenProfile: ((String) -> kotlin.Unit)? = null,
 ) {
     val chats by Social.chat.collectAsState()
@@ -141,11 +162,11 @@ fun ChatPanel(
         }
         info?.let { Text(it, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall) }
         if (quick.isNotEmpty()) {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 quick.forEach { line -> AssistChip(onClick = { send(line) }, enabled = mutedText == null, label = { Text(line) }) }
             }
         }
-        TextButton(onClick = LocalOpenRules.current, modifier = Modifier.align(Alignment.End).semantics { contentDescription = "chat rules" }) {
+        if (rulesButton) TextButton(onClick = LocalOpenRules.current, modifier = Modifier.align(Alignment.End).semantics { contentDescription = "chat rules" }) {
             Text("Rules", style = MaterialTheme.typography.labelMedium)
         }
         TextField(
@@ -190,6 +211,85 @@ fun ChatPanel(
     }
     reported?.let { message ->
         ReportDialog(message.username, "message", chatMessageId = message.id, onDismiss = { reported = null })
+    }
+}
+
+/** The height the game's chat opens with, and how much of the screen it takes pulled all the way up. */
+private val CHAT_SHEET_HEIGHT = 400.dp
+private const val CHAT_SHEET_FULL = 0.9f
+
+/** With less room than this the title and the quick messages would squeeze out the text field. */
+private val CHAT_SHEET_TIGHT = 280.dp
+
+/** A flick of the handle faster than this goes on to the next height, however short it was. */
+private val CHAT_SHEET_FLICK = 400.dp
+
+/**
+ * The chat over the running game: the handle drags it taller, shorter or away, a tap on the handle or the arrow closes
+ * it. The map around it stays in sight and in use.
+ * Drawn in the game's own window, not a ModalBottomSheet: a sheet's window got no keyboard insets in the fullscreen
+ * game, so its text field sat behind the keyboard; here imePadding lifts it above the keyboard.
+ */
+@Composable
+internal fun GameChatSheet(channel: String, me: String, onClose: () -> kotlin.Unit) {
+    BoxWithConstraints(Modifier.fillMaxSize().imePadding()) {
+        val density = LocalDensity.current
+        // landscape with the keyboard open: every line but the messages and the text field makes room for them
+        val tight = maxHeight < CHAT_SHEET_TIGHT
+        val full = constraints.maxHeight * if (tight) 1f else CHAT_SHEET_FULL
+        val half = with(density) { CHAT_SHEET_HEIGHT.toPx() }.coerceAtMost(full)
+        val flick = with(density) { CHAT_SHEET_FLICK.toPx() }
+        var height by remember { mutableFloatStateOf(half) }
+        // the keyboard or a rotation leaves less room; what was chosen comes back with the room
+        val shown = height.coerceAtMost(full)
+        Surface(
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            shadowElevation = 8.dp,
+            modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(with(density) { shown.toDp() })
+                // takes its own taps: none may reach the map under it
+                .pointerInput(Unit) { detectTapGestures { } },
+        ) {
+            Column {
+                Box(
+                    Modifier.fillMaxWidth().height(32.dp)
+                        .draggable(
+                            rememberDraggableState { delta -> height = (height.coerceAtMost(full) - delta).coerceIn(0f, full) },
+                            Orientation.Vertical,
+                            onDragStopped = { velocity ->
+                                val stops = listOf(0f, half, full)
+                                val target = when {
+                                    velocity > flick -> stops.lastOrNull { it < height } ?: 0f
+                                    velocity < -flick -> stops.firstOrNull { it > height } ?: full
+                                    else -> stops.minBy { abs(it - height) }
+                                }
+                                animate(height, target) { value, _ -> height = value }
+                                if (target == 0f) onClose()
+                            },
+                        )
+                        .clickable(interactionSource = null, indication = null, onClickLabel = "close chat", onClick = onClose)
+                        .semantics { contentDescription = "chat handle, drag to resize" },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(Modifier.size(width = 40.dp, height = 5.dp).background(MaterialTheme.colorScheme.outline, CircleShape))
+                }
+                if (!tight) Row(Modifier.padding(start = 20.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Chat", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                    IconButton(onClick = LocalOpenRules.current) {
+                        Icon(Icons.Outlined.Info, contentDescription = "chat rules", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    IconButton(onClick = onClose) { Icon(Icons.Filled.ExpandMore, contentDescription = "close chat") }
+                }
+                ChatPanel(
+                    channel = channel,
+                    me = me,
+                    // the game hides the system bars: a fixed bottom margin keeps the field clear of the gesture area
+                    modifier = Modifier.fillMaxSize().padding(start = 16.dp, end = 16.dp, bottom = if (tight) 4.dp else 24.dp),
+                    quick = if (tight) emptyList() else listOf("Good luck", "Well played", "Thanks", "One moment"),
+                    rulesButton = false,
+                )
+            }
+        }
     }
 }
 

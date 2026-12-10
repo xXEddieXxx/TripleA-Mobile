@@ -52,6 +52,18 @@ class LobbyListsTest {
     }
 
     @Test
+    fun onlyASeatGivenByTheCreatorIsAnInvitation() {
+        val joined = game("a", "lobby", "alice", "bob")
+        val invited = joined.copy(seats = joined.seats.map { if (it.username == "bob") it.copy(invited = true) else it })
+        // a second seat bob took himself is not part of it: Decline keeps that one
+        assertEquals(listOf("N1"), LobbyLists.invitedSeats(invited.copy(seats = invited.seats + SeatDto("Own", "HUMAN", "bob")), "bob"))
+        assertEquals(true, LobbyLists.invites(invited, "bob"))
+        assertEquals(false, LobbyLists.invites(invited, "alice"))
+        assertEquals(false, LobbyLists.invites(joined, "bob"))
+        assertEquals(false, LobbyLists.invites(invited.copy(status = "running"), "bob"))
+    }
+
+    @Test
     fun aLinkGameShowsInTheLobbyOnlyToItsSeatHolders() {
         // bob took a seat by code: listed
         val joined = LobbyLists.lobby(emptyList(), LobbyUpdate(game("l", "lobby", "alice", "bob", visibility = "link")), "bob")

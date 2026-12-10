@@ -30,6 +30,12 @@ internal object LobbyLists {
         return upsert(list, game, keep, insert = game.status == "lobby")
     }
 
+    /** The nations the creator gave [me] in this lobby game, until [me] presses Ready; not the seats [me] took. */
+    fun invitedSeats(game: GameInfoDto, me: String) =
+        if (game.status == "lobby") game.seats.filter { it.username == me && it.invited }.map { it.nation } else emptyList()
+
+    fun invites(game: GameInfoDto, me: String) = invitedSeats(game, me).isNotEmpty()
+
     private fun GameInfoDto.holds(me: String) = seats.any { it.username == me }
 
     private fun upsert(list: List<GameInfoDto>, game: GameInfoDto, keep: Boolean, insert: Boolean): List<GameInfoDto> {

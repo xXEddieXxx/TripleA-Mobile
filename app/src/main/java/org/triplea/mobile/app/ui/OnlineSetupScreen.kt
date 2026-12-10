@@ -19,7 +19,8 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -31,11 +32,11 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
@@ -50,7 +51,7 @@ import androidx.compose.material.icons.filled.Leaderboard
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.Mail
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
@@ -62,15 +63,15 @@ import androidx.compose.material.icons.filled.TimerOff
 import androidx.compose.material.icons.filled.Rule
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Visibility
-import androidx.compose.material3.AssistChip
-import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.Badge
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -103,8 +104,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -123,10 +126,13 @@ import org.triplea.mobile.app.maps.DownloadState
 import org.triplea.mobile.app.maps.ListingState
 import org.triplea.mobile.app.maps.MapDownloadManager
 import org.triplea.mobile.app.maps.MapEntry
+import org.triplea.mobile.app.AppServices
 import org.triplea.mobile.app.AppSettings
 import org.triplea.mobile.app.game.GameController
+import org.triplea.mobile.app.online.LobbyLists
 import org.triplea.mobile.app.online.OnlineApi
 import org.triplea.mobile.app.online.Social
+import org.triplea.mobile.app.online.TurnCheckWorker
 import org.triplea.mobile.online.client.ServerApi
 import org.triplea.mobile.online.client.ServerException
 import org.triplea.mobile.protocol.CreateGameRequest
@@ -140,8 +146,6 @@ private const val RELOAD_DELAY_MS = 300L
 /** A LobbyUpdate reloads at once; this poll covers a dropped social socket, so nobody waits here for a start they missed. */
 private const val POLL_MS = 10_000L
 
-private val SEAT_PICKER_WIDTH = 148.dp
-private val SEAT_PICKER_MAX_WIDTH = 210.dp
 private val MAP_HERO_HEIGHT = 132.dp
 
 /** Who may see and join an online game: the server's visibility value and its label. */
@@ -233,7 +237,9 @@ fun OnlineSetupScreen(
     var starting by remember { mutableStateOf(false) }
     var choosing by rememberSaveable { mutableStateOf(gameId == null) }
     var installed by remember { mutableStateOf<List<MobileEngine.InstalledGame>?>(null) }
-    var inviteFor by remember { mutableStateOf<String?>(null) }
+    // the nation whose seat sheet is open
+    var seatFor by remember { mutableStateOf<String?>(null) }
+    var showSettings by remember { mutableStateOf(false) }
     // a password game's free seat taken before it was unlocked: the nation; and the creator's "Password" choice
     var passwordSeat by remember { mutableStateOf<String?>(null) }
     var settingPassword by remember { mutableStateOf(false) }
@@ -261,6 +267,12 @@ fun OnlineSetupScreen(
         }
     }
 
+    // seen here: no notification for this invitation any more
+    val context = LocalContext.current
+    LaunchedEffect(game) {
+        game?.takeIf { LobbyLists.invites(it, me) }?.let { withContext(Dispatchers.IO) { TurnCheckWorker.newInvitation(context, it.id, invited = true) } }
+    }
+
     fun open(running: GameInfoDto) {
         if (starting) return
         val server = api.getOrNull() ?: return
@@ -282,28 +294,34 @@ fun OnlineSetupScreen(
         val players = data.playerList.players
         val mine = players.firstOrNull { !it.isHidden }
         val old = game
-        val created = server.createGame(
-            CreateGameRequest(
-                pick.mapName,
-                pick.gameName,
-                players.map { player ->
-                    when {
-                        player.isHidden -> SeatDto(player.name, if (player.isDefaultTypeDoesNothing) "DOES_NOTHING" else "FAST_AI")
-                        player == mine -> SeatDto(player.name, "HUMAN", me)
-                        else -> SeatDto(player.name, "OPEN")
-                    }
-                },
-                // the app never knows a game's password: a map change of a password game asks for it again
-                visibility = old?.visibility?.takeIf { it != "password" } ?: "friends",
-                timeControl = old?.timeControl,
-                allowSpectators = old?.allowSpectators ?: true,
-                rated = old?.rated ?: false,
-                abandonAfterDays = old?.abandonAfterDays ?: 30,
-                autoCasualties = old?.autoCasualties ?: true,
-                // a map change keeps the rules the new game has too
-                options = validRules(data, old?.options.orEmpty()),
-            ),
+        val request = CreateGameRequest(
+            pick.mapName,
+            pick.gameName,
+            players.map { player ->
+                when {
+                    player.isHidden -> SeatDto(player.name, if (player.isDefaultTypeDoesNothing) "DOES_NOTHING" else "FAST_AI")
+                    player == mine -> SeatDto(player.name, "HUMAN", me)
+                    else -> SeatDto(player.name, "OPEN")
+                }
+            },
+            // the app never knows a game's password: a map change of a password game asks for it again, not open to all until then
+            visibility = if (old == null) "public" else old.visibility.takeIf { it != "password" } ?: "friends",
+            timeControl = old?.timeControl,
+            allowSpectators = old?.allowSpectators ?: true,
+            rated = old?.rated ?: false,
+            abandonAfterDays = old?.abandonAfterDays ?: 30,
+            autoCasualties = old?.autoCasualties ?: true,
+            // a map change keeps the rules the new game has too
+            options = validRules(data, old?.options.orEmpty()),
+            title = old?.title,
         )
+        val created = try {
+            server.createGame(request)
+        } catch (e: ServerException) {
+            // public games need a confirmed e-mail address: without one the default is a game for friends
+            if (e.status != 403 || old != null) throw e
+            server.createGame(request.copy(visibility = "friends"))
+        }
         // nobody else joined the old game (the button is only offered then), so it goes; if that fails the
         // new game still is the one shown (the old one stays in the list and can be deleted there)
         old?.let { runCatching { server.deleteGame(it.id) } }
@@ -481,57 +499,7 @@ fun OnlineSetupScreen(
                 }
                 !lobby -> StatusPill(current.status.replaceFirstChar { it.uppercase() }, null, Modifier.padding(vertical = 6.dp))
             }
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.Center, modifier = Modifier.padding(top = 4.dp)) {
-                // the name others see in the lobby; joiners see it read-only, and only when there is one
-                var naming by remember { mutableStateOf(false) }
-                if (editable || current.title != null) OptionChip(current.title ?: "Name the game", Icons.Filled.Edit, editable) { naming = true }
-                if (naming) GameTitleDialog(current.title, onDismiss = { naming = false }) { title ->
-                    naming = false
-                    patch(current, UpdateGameRequest(title = title))
-                }
-                var visibilityMenu by remember { mutableStateOf(false) }
-                Box {
-                    OptionChip(visibilityLabel(current), visibilityIcon(current.visibility), editable) { visibilityMenu = true }
-                    DropdownMenu(expanded = visibilityMenu, onDismissRequest = { visibilityMenu = false }) {
-                        visibilities.forEach { (value, label) ->
-                            DropdownMenuItem(
-                                text = { Text(label) },
-                                leadingIcon = { Icon(visibilityIcon(value), contentDescription = null) },
-                                onClick = {
-                                    visibilityMenu = false
-                                    // Password again: a new password
-                                    if (value == "password") settingPassword = true
-                                    else if (value != current.visibility) patch(current, UpdateGameRequest(visibility = value))
-                                },
-                            )
-                        }
-                    }
-                }
-                var paceMenu by remember { mutableStateOf(false) }
-                Box {
-                    OptionChip(paceLabel(current.timeControl), paceIcon(current.timeControl), editable) { paceMenu = true }
-                    DropdownMenu(expanded = paceMenu, onDismissRequest = { paceMenu = false }) {
-                        (listOf<String?>(null) + paces).forEach { type ->
-                            val choice = type?.let { TimeControlDto(it) }
-                            DropdownMenuItem(
-                                text = { Text(paceLabel(choice)) },
-                                leadingIcon = { Icon(paceIcon(choice), contentDescription = null) },
-                                onClick = {
-                                    paceMenu = false
-                                    if (type != current.timeControl?.type) patch(current, if (choice == null) UpdateGameRequest(noTimeControl = true) else UpdateGameRequest(timeControl = choice))
-                                },
-                            )
-                        }
-                    }
-                }
-                // joiners see it read-only
-                OptionChip(if (current.rated) "Rated" else "Unrated", Icons.Filled.Leaderboard, editable) {
-                    patch(current, UpdateGameRequest(rated = !current.rated))
-                }
-                OptionChip(if (current.options.isEmpty()) "Rules" else "Rules · ${current.options.size} changed", Icons.Filled.Rule, !busy) { openDetails(current, forRules = true) }
-                // joiners see the options read-only
-                OptionChip("More", Icons.Filled.Tune, !busy) { showMore = true }
-            }
+            SettingsRow(current) { showSettings = true }
             current.inviteCode?.let { code -> InviteCodeRow("${current.id}:$code") }
             // nations the map hides get no row, as offline (the server seats the computer there); read from the installed game
             val hiddenNations by produceState(emptySet<String>(), current.mapName, current.gameName, installed) {
@@ -545,25 +513,35 @@ fun OnlineSetupScreen(
             Heading("Nations · $taken/${shownSeats.size} taken")
             LazyColumn(Modifier.weight(1f)) {
                 items(shownSeats, key = { it.nation }) { seat ->
-                    val profile = listOfNotNull(seat.username?.takeIf { !busy }?.let { name -> "Profile of $name" to { onOpenProfile(name) } })
-                    val options: List<Pair<String, () -> kotlin.Unit>> = profile + when {
-                        !lobby || busy -> emptyList()
-                        creator -> listOf<Pair<String, () -> kotlin.Unit>>(
-                            me to { setSeat(current, seat.nation, "HUMAN", me) },
-                            "Free" to { setSeat(current, seat.nation, "OPEN") },
-                            "Invite friend…" to { inviteFor = seat.nation },
-                        ) + computerSeats.filter { it.first != "HARD_AI" }.map { (kind, label) -> label to { setSeat(current, seat.nation, kind) } }
-                        seat.kind == "OPEN" -> listOf(
-                            "Take seat" to {
-                                if (current.visibility == "password" && current.id !in unlockedGames) passwordSeat = seat.nation
-                                else run { joinOrForget(it, current, seat.nation) }
-                            },
-                        )
-                        seat.username == me -> listOf("Free" to { run { server -> server.leave(current.id, seat.nation); fetch(server, current.id) } })
-                        else -> emptyList()
-                    }
-                    NationRow(seat.nation) { SeatPicker(seat, me, showReady = lobby, options) }
+                    // nothing to do: an AI's or (once it runs) an empty seat of someone else's game
+                    val tappable = !busy && (seat.username != null || (lobby && (creator || seat.kind == "OPEN")))
+                    SeatRow(seat, me, inLobby = lobby, onClick = { seatFor = seat.nation }.takeIf { tappable })
                 }
+            }
+            // read anew from the game: someone may take the seat while its sheet is open
+            current.seats.firstOrNull { it.nation == seatFor }?.let { seat ->
+                val actions: List<Pair<String, () -> kotlin.Unit>> = buildList {
+                    if (lobby && !creator && seat.kind == "OPEN") {
+                        add("Take seat" to {
+                            if (current.visibility == "password" && current.id !in unlockedGames) passwordSeat = seat.nation
+                            else run { joinOrForget(it, current, seat.nation) }
+                        })
+                    }
+                    if (lobby && !creator && seat.username == me) {
+                        add("Leave seat" to { run { server -> server.leave(current.id, seat.nation); fetch(server, current.id) } })
+                    }
+                    seat.username?.let { name -> add("Profile of $name" to { onOpenProfile(name) }) }
+                }
+                SeatSheet(seat, me, current, choose = { kind: String, username: String? -> setSeat(current, seat.nation, kind, username) }.takeIf { creator && lobby }, actions) { seatFor = null }
+            }
+            if (showSettings) {
+                SettingsSheet(
+                    current, editable, busy, problem,
+                    onPatch = { patch(current, it) },
+                    onPassword = { settingPassword = true },
+                    onRules = { showSettings = false; openDetails(current, forRules = true) },
+                    onMore = { showSettings = false; showMore = true },
+                ) { showSettings = false }
             }
             passwordSeat?.let { nation ->
                 GamePasswordDialog("Password for ${current.gameName}", "Join", checkLength = false, onDismiss = { passwordSeat = null }) { password ->
@@ -642,7 +620,6 @@ fun OnlineSetupScreen(
     }
 
     val shown = current ?: return
-    inviteFor?.let { nation -> InviteDialog(nation, onDismiss = { inviteFor = null }) { friend -> inviteFor = null; setSeat(shown, nation, "HUMAN", friend) } }
     if (showMore) MoreDialog(shown, editable = shown.creator == me && shown.status == "lobby", onDismiss = { showMore = false }) { showMore = false; patch(shown, it) }
 }
 
@@ -676,13 +653,99 @@ private fun GameTitleDialog(current: String?, onDismiss: () -> kotlin.Unit, onSa
 /** The name lengths the server accepts for a game. */
 private val GAME_TITLE_LENGTH = 3..40
 
+/** The game's settings in one line (name, who can join, pace, rated, changed rules); a tap opens them all. */
 @Composable
-private fun OptionChip(label: String, icon: ImageVector, enabled: Boolean, onClick: () -> kotlin.Unit) {
-    AssistChip(
+private fun SettingsRow(game: GameInfoDto, onClick: () -> kotlin.Unit) {
+    val summary = listOfNotNull(
+        visibilityLabel(game),
+        game.timeControl?.let(::paceLabel),
+        if (game.rated) "Rated" else "Unrated",
+        game.options.size.takeIf { it > 0 }?.let { "$it rules changed" },
+    ).joinToString(" · ")
+    Surface(
         onClick = onClick,
-        enabled = enabled,
-        label = { Text(label) },
-        leadingIcon = { Icon(icon, contentDescription = null, modifier = Modifier.size(AssistChipDefaults.IconSize)) },
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+    ) {
+        Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(visibilityIcon(game.visibility), contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+            Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                Text(game.title ?: "Game settings", style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(summary, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Icon(Icons.Filled.Tune, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+/** All settings of the game: the creator changes them in the lobby ([editable]), everyone else reads them. [problem]: the last refusal, hidden behind the sheet otherwise. */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun SettingsSheet(
+    game: GameInfoDto,
+    editable: Boolean,
+    busy: Boolean,
+    problem: String?,
+    onPatch: (UpdateGameRequest) -> kotlin.Unit,
+    onPassword: () -> kotlin.Unit,
+    onRules: () -> kotlin.Unit,
+    onMore: () -> kotlin.Unit,
+    onDismiss: () -> kotlin.Unit,
+) {
+    var naming by remember { mutableStateOf(false) }
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, bottom = 24.dp)) {
+            Text("Game settings", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(start = 4.dp))
+            problem?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(start = 4.dp, top = 4.dp)) }
+            // the name others see in the lobby; joiners see it only when there is one
+            if (editable || game.title != null) SettingsLine(Icons.Filled.Edit, "Name", game.title ?: "None", editable) { naming = true }
+            Heading("Who can join")
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                visibilities.forEach { (value, label) ->
+                    ChoiceChip(label, visibilityIcon(value), value == game.visibility, editable) {
+                        // Password again: a new password
+                        if (value == "password") onPassword() else if (value != game.visibility) onPatch(UpdateGameRequest(visibility = value))
+                    }
+                }
+            }
+            Heading("Pace")
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                (listOf<String?>(null) + paces).forEach { type ->
+                    val choice = type?.let { TimeControlDto(it) }
+                    ChoiceChip(paceLabel(choice), paceIcon(choice), type == game.timeControl?.type, editable) {
+                        if (type != game.timeControl?.type) onPatch(if (choice == null) UpdateGameRequest(noTimeControl = true) else UpdateGameRequest(timeControl = choice))
+                    }
+                }
+            }
+            SettingsLine(Icons.Filled.Leaderboard, "Rating", if (game.rated) "Rated" else "Unrated", editable) { onPatch(UpdateGameRequest(rated = !game.rated)) }
+            SettingsLine(Icons.Filled.Rule, "Rules", if (game.options.isEmpty()) "Standard" else "${game.options.size} changed", !busy, onRules)
+            SettingsLine(Icons.Filled.Tune, "More options", "", !busy, onMore)
+        }
+    }
+    if (naming) GameTitleDialog(game.title, onDismiss = { naming = false }) { title -> naming = false; onPatch(UpdateGameRequest(title = title)) }
+}
+
+@Composable
+private fun SettingsLine(icon: ImageVector, label: String, value: String, enabled: Boolean, onClick: () -> kotlin.Unit) {
+    Row(
+        Modifier.fillMaxWidth().clickable(enabled = enabled, onClick = onClick).heightIn(min = 52.dp).padding(horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(22.dp))
+        Text(label, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(horizontal = 12.dp))
+        Text(
+            value, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.primary, textAlign = TextAlign.End,
+            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
+        )
+    }
+}
+
+@Composable
+private fun ChoiceChip(label: String, icon: ImageVector, selected: Boolean, enabled: Boolean, onClick: () -> kotlin.Unit) {
+    FilterChip(
+        selected, onClick, enabled = enabled, label = { Text(label) },
+        leadingIcon = { Icon(icon, contentDescription = null, modifier = Modifier.size(FilterChipDefaults.IconSize)) },
     )
 }
 
@@ -740,63 +803,122 @@ private fun MapHero(
     }
 }
 
-/**
- * Who plays a nation, as in the friends list: the player's initial and name (ticked when [showReady] and ready),
- * a robot and the AI's name, or a green "Free". A tap opens [options]; without options it only shows.
- */
+/** Who holds [seat], under the nation's name. */
+private fun holderText(seat: SeatDto, me: String) = when {
+    seat.kind == "OPEN" -> "Anyone can take it"
+    seat.kind == "HUMAN" -> seat.username.orEmpty() + if (seat.username == me) " (you)" else ""
+    else -> seatLabel(seat)
+}
+
+/** A nation with who plays it and, [inLobby], how far they are (Free, Invited, Not ready, Ready); a tap runs [onClick], none without it. */
 @Composable
-private fun SeatPicker(seat: SeatDto, me: String, showReady: Boolean, options: List<Pair<String, () -> kotlin.Unit>>) {
-    var expanded by remember { mutableStateOf(false) }
-    val name = seat.username
+private fun SeatRow(seat: SeatDto, me: String, inLobby: Boolean, onClick: (() -> kotlin.Unit)?) {
     val open = seat.kind == "OPEN"
-    val ready = showReady && seat.ready
-    val label = when {
-        open -> "Free"
-        seat.kind == "HUMAN" -> name.orEmpty()
-        else -> seatLabel(seat)
+    Surface(
+        onClick = onClick ?: {},
+        enabled = onClick != null,
+        shape = RoundedCornerShape(12.dp),
+        color = Color.Transparent,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(Modifier.heightIn(min = 56.dp).padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            // keeps its place for a nation without a flag
+            Box(Modifier.size(36.dp)) { NationFlag(AppServices.engineImages, seat.nation, 36.dp) }
+            Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                Text(displayName(seat.nation), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(holderText(seat, me), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            when {
+                open -> StatusPill("Free", Icons.Filled.Add, free = true)
+                seat.kind != "HUMAN" -> StatusPill("Computer", Icons.Filled.SmartToy)
+                !inLobby -> {}
+                seat.ready -> StatusPill("Ready", Icons.Filled.Check, free = true)
+                seat.invited -> StatusPill("Invited", Icons.Filled.Mail)
+                else -> StatusPill("Not ready", null)
+            }
+            if (onClick != null) Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
     }
-    Box {
-        Surface(
-            onClick = { expanded = true },
-            enabled = options.isNotEmpty(),
-            shape = RoundedCornerShape(50),
-            color = if (open) FREE_SEAT.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceContainerHigh,
-            // grows with the name up to a cap, so "qa_tester_a" and "qa_tester_b" stay apart; the nation keeps the rest
-            modifier = Modifier.widthIn(min = SEAT_PICKER_WIDTH, max = SEAT_PICKER_MAX_WIDTH).heightIn(min = 48.dp).padding(vertical = 4.dp)
-                .semantics { contentDescription = label + if (ready) ", ready" else "" },
-        ) {
-            Row(Modifier.padding(start = 6.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                when {
-                    open -> Box(Modifier.size(26.dp).background(FREE_SEAT, CircleShape), contentAlignment = Alignment.Center) {
-                        Icon(Icons.Filled.Add, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
-                    }
-                    seat.kind == "HUMAN" && name != null -> Initial(name, 26.dp)
-                    else -> Box(Modifier.size(26.dp).background(MaterialTheme.colorScheme.tertiaryContainer, CircleShape), contentAlignment = Alignment.Center) {
-                        Icon(Icons.Filled.SmartToy, contentDescription = null, tint = MaterialTheme.colorScheme.onTertiaryContainer, modifier = Modifier.size(16.dp))
-                    }
+}
+
+/**
+ * Who plays a nation. The creator picks with [choose] (seat kind, username): themselves, a friend, nobody yet or a
+ * computer player; [actions] are what else the user can do with this seat.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SeatSheet(
+    seat: SeatDto,
+    me: String,
+    game: GameInfoDto,
+    choose: ((String, String?) -> kotlin.Unit)?,
+    actions: List<Pair<String, () -> kotlin.Unit>>,
+    onDismiss: () -> kotlin.Unit,
+) {
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, bottom = 24.dp)) {
+            Row(Modifier.padding(start = 4.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                NationFlag(AppServices.engineImages, seat.nation, 44.dp)
+                Column(Modifier.padding(start = 12.dp)) {
+                    Text(displayName(seat.nation), style = MaterialTheme.typography.titleLarge)
+                    Text(
+                        if (choose != null) "Who plays this nation?" else holderText(seat, me),
+                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
-                Text(
-                    label,
-                    style = MaterialTheme.typography.labelLarge,
-                    color = when {
-                        open -> FREE_SEAT
-                        name == me -> MaterialTheme.colorScheme.primary
-                        else -> MaterialTheme.colorScheme.onSurface
+            }
+            if (choose != null) {
+                fun pick(kind: String, username: String? = null) {
+                    onDismiss()
+                    // the same again would only reset everyone's Ready
+                    if (kind != seat.kind || username != seat.username) choose(kind, username)
+                }
+                PlayerChoice({ Initial(me, 36.dp) }, "Me", me, seat.username == me, null) { pick("HUMAN", me) }
+                InviteChoices(seat, game) { pick("HUMAN", it) }
+                PlayerChoice(
+                    {
+                        Box(Modifier.size(36.dp).background(FREE_SEAT, CircleShape), contentAlignment = Alignment.Center) {
+                            Icon(Icons.Filled.Add, contentDescription = null, tint = Color.White)
+                        }
                     },
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false).padding(horizontal = 6.dp),
-                )
-                when {
-                    ready -> Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = FREE_SEAT, modifier = Modifier.size(18.dp))
-                    options.isNotEmpty() -> Icon(Icons.Filled.ArrowDropDown, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    "Leave free", "Anyone who can join may take it", seat.kind == "OPEN", null,
+                ) { pick("OPEN") }
+                Heading("Computer")
+                Row(Modifier.padding(top = 4.dp, bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    computerSeats.filter { it.first != "HARD_AI" }.forEach { (kind, label) ->
+                        val selected = seat.kind == kind
+                        OutlinedButton(
+                            onClick = { pick(kind) },
+                            shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 4.dp),
+                            colors = if (selected) ButtonDefaults.outlinedButtonColors(containerColor = MaterialTheme.colorScheme.secondaryContainer) else ButtonDefaults.outlinedButtonColors(),
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp).semantics { this.selected = selected },
+                        ) { Text(label, textAlign = TextAlign.Center) }
+                    }
                 }
+            }
+            actions.forEach { (label, action) ->
+                FilledTonalButton(onClick = { onDismiss(); action() }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(top = 4.dp)) { Text(label) }
             }
         }
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            options.forEach { (text, action) ->
-                DropdownMenuItem(text = { Text(text) }, onClick = { expanded = false; action() })
-            }
+    }
+}
+
+/** One choice of the seat sheet: [icon], name, a line under it and [hint] (what a tap does), ticked when [selected]. */
+@Composable
+private fun PlayerChoice(icon: @Composable () -> kotlin.Unit, name: String, detail: String, selected: Boolean, hint: String?, onClick: () -> kotlin.Unit) {
+    Surface(
+        selected = selected,
+        onClick = onClick,
+        shape = RoundedCornerShape(12.dp),
+        color = if (selected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(Modifier.heightIn(min = 56.dp).padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            icon()
+            NameAndStatus(name, detail)
+            if (selected) Icon(Icons.Filled.Check, contentDescription = null)
+            else hint?.let { Text(it, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary) }
         }
     }
 }
@@ -858,31 +980,22 @@ internal fun ChatBar(channel: String, me: String, onOpenProfile: (String) -> kot
 
 private val CHAT_HEIGHT = 240.dp
 
-/** The creator's accepted friends; picking one invites them to [nation]. */
+/** The creator's accepted friends, those online first; picking one gives them [seat]: an invitation unless they are in [game] already. */
 @Composable
-private fun InviteDialog(nation: String, onDismiss: () -> kotlin.Unit, onInvite: (String) -> kotlin.Unit) {
+private fun ColumnScope.InviteChoices(seat: SeatDto, game: GameInfoDto, onInvite: (String) -> kotlin.Unit) {
     // fetched on every open, so friends accepted since the Online screen's last load are offered too
     val friends = rememberFriendChannels(refresh = true)
+    val presence by Social.presence.collectAsState()
+    val onlineFriends by Social.onlineFriends.collectAsState()
+    fun online(name: String) = presence[name] ?: (name in onlineFriends)
     val channels = friends.channels
     val error = friends.error
-    val list = channels?.keys.orEmpty().sorted()
-    AppDialog(title = "Invite to ${displayName(nation)}", onDismiss = onDismiss, buttons = { TextButton(onClick = onDismiss) { Text("Cancel") } }) {
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
-            when {
-                channels == null && error != null -> LoadFailed(error, friends.retry)
-                channels == null -> CircularProgressIndicator(Modifier.padding(16.dp).align(Alignment.CenterHorizontally))
-                list.isEmpty() -> EmptyState(Icons.Filled.PersonAdd, "No friends yet")
-                else -> list.forEach { name ->
-                    Row(
-                        Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable(onClickLabel = "invite $name") { onInvite(name) },
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Initial(name, 36.dp)
-                        Text(name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(horizontal = 10.dp))
-                        Icon(Icons.Filled.Add, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                    }
-                }
-            }
+    when {
+        channels == null && error != null -> LoadFailed(error, friends.retry)
+        channels == null -> CircularProgressIndicator(Modifier.padding(8.dp).align(Alignment.CenterHorizontally))
+        else -> channels.keys.sortedWith(compareBy({ !online(it) }, { it.lowercase() })).forEach { name ->
+            val inGame = game.seats.any { it.username == name }
+            PlayerChoice({ Initial(name, 36.dp) }, name, if (online(name)) "Online" else "Offline", seat.username == name, if (inGame) null else "Invite") { onInvite(name) }
         }
     }
 }

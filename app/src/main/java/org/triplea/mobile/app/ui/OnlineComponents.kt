@@ -127,15 +127,17 @@ internal fun Heading(text: String, modifier: Modifier = Modifier) {
     )
 }
 
-/** An icon and a short value on a soft pill: a clock, "3/5" players, a round. [strong] marks what needs the user. */
+/** An icon and a short value on a soft pill: a clock, "3/5" players, a round. [strong] marks what needs the user, [free] (green) a free or ready seat. */
 @Composable
-internal fun StatusPill(text: String, icon: ImageVector?, modifier: Modifier = Modifier, strong: Boolean = false, warning: Boolean = false) {
+internal fun StatusPill(text: String, icon: ImageVector?, modifier: Modifier = Modifier, strong: Boolean = false, warning: Boolean = false, free: Boolean = false) {
     val container = when {
+        free -> FREE_SEAT.copy(alpha = 0.22f)
         warning -> MaterialTheme.colorScheme.errorContainer
         strong -> MaterialTheme.colorScheme.primary
         else -> MaterialTheme.colorScheme.surfaceContainerHighest
     }
     val content = when {
+        free -> MaterialTheme.colorScheme.onSurface
         warning -> MaterialTheme.colorScheme.onErrorContainer
         strong -> MaterialTheme.colorScheme.onPrimary
         else -> MaterialTheme.colorScheme.onSurfaceVariant

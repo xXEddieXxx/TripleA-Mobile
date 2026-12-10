@@ -13,17 +13,19 @@ import org.slf4j.LoggerFactory
 import org.triplea.mobile.app.Haptics
 import org.triplea.mobile.app.MainActivity
 import org.triplea.mobile.app.R
+import org.triplea.mobile.protocol.GameInfoDto
 
 /** The online notifications (debug builds): their channels, one notification that opens its game, and whether the app is in front. */
 object Notifications {
     const val TURNS = "turns"
     const val BATTLE = "battle"
     const val LOBBY = "lobby"
+    const val INVITES = "invites"
     // the id FCM gives the notifications it shows itself: with the same tag the app's and the push's replace each other
     private const val NOTIFICATION_ID = 0
     private val log = LoggerFactory.getLogger(Notifications::class.java)
 
-    /** Both channels; the server's pushes name them, so they exist from the app's start. */
+    /** All channels; the server's pushes name them, so they exist from the app's start. */
     fun channels(context: Context) {
         val manager = context.getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(NotificationChannel(TURNS, "Your turn", NotificationManager.IMPORTANCE_DEFAULT))
@@ -33,13 +35,22 @@ object Notifications {
         manager.createNotificationChannel(
             NotificationChannel(BATTLE, "Battle decisions", NotificationManager.IMPORTANCE_HIGH).apply { enableVibration(true) },
         )
+        manager.createNotificationChannel(
+            NotificationChannel(INVITES, "Invitations", NotificationManager.IMPORTANCE_HIGH).apply { description = "A friend invites you to a game" },
+        )
+    }
+
+    /** The creator of [game] gave [me] a seat; a tap opens its lobby. */
+    fun invitation(context: Context, game: GameInfoDto, me: String, silent: Boolean = false) {
+        val nations = LobbyLists.invitedSeats(game, me).joinToString { it.replace('_', ' ') }
+        show(context, INVITES, game.id, "${game.creator} invites you to ${game.title ?: game.gameName}", "You play $nations. Tap to open the lobby", game.id, silent)
     }
 
     /**
      * One notification per [channel] and [tag] (a newer one replaces it; a turn and a battle notification of the same game
      * stay apart); a tap opens the app, with [gameId] that online game.
      */
-    fun show(context: Context, channel: String, tag: String, title: String, text: String, gameId: String? = null) {
+    fun show(context: Context, channel: String, tag: String, title: String, text: String, gameId: String? = null, silent: Boolean = false) {
         channels(context)
         val key = "$channel:$tag"
         val intent = Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -52,6 +63,7 @@ object Notifications {
             .setContentText(text)
             .setContentIntent(open)
             .setAutoCancel(true)
+            .setSilent(silent)
             .build()
         try {
             NotificationManagerCompat.from(context).notify(key, NOTIFICATION_ID, notification)
