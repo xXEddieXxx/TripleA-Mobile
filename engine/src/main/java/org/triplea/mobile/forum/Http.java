@@ -6,8 +6,10 @@ import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.stream.Collectors;
 
 /** The single network seam of the forum and dice code, so tests can answer with recorded JSON. */
@@ -78,11 +80,58 @@ public interface Http {
     private static String encode(final String value) {
       return com.google.common.net.UrlEscapers.urlFormParameterEscaper().escape(value);
     }
+
+    // a record compares and hashes an array by identity: compare its content instead
+    @Override
+    public boolean equals(final Object other) {
+      return other instanceof Request r
+          && Objects.equals(method, r.method)
+          && Objects.equals(url, r.url)
+          && Objects.equals(headers, r.headers)
+          && Arrays.equals(body, r.body)
+          && Objects.equals(contentType, r.contentType);
+    }
+
+    @Override
+    public int hashCode() {
+      return 31 * Objects.hash(method, url, headers, contentType) + Arrays.hashCode(body);
+    }
+
+    // no headers: they carry the forum's session cookie, which must never reach a log
+    @Override
+    public String toString() {
+      return "Request[" + method + " " + url + ", " + (body == null ? 0 : body.length) + " bytes]";
+    }
   }
 
   record Response(int status, byte[] bytes, Map<String, List<String>> headers) {
+    // an empty body rather than null, as Http.real gives it: body() and toString() never fail
+    public Response {
+      bytes = bytes == null ? new byte[0] : bytes;
+    }
+
     public Response(final int status, final String body, final Map<String, List<String>> headers) {
-      this(status, body.getBytes(StandardCharsets.UTF_8), headers);
+      this(status, body == null ? null : body.getBytes(StandardCharsets.UTF_8), headers);
+    }
+
+    // a record compares and hashes an array by identity: compare its content instead
+    @Override
+    public boolean equals(final Object other) {
+      return other instanceof Response r
+          && status == r.status
+          && Arrays.equals(bytes, r.bytes)
+          && Objects.equals(headers, r.headers);
+    }
+
+    @Override
+    public int hashCode() {
+      return 31 * Objects.hash(status, headers) + Arrays.hashCode(bytes);
+    }
+
+    // no headers: a Set-Cookie of the forum must never reach a log
+    @Override
+    public String toString() {
+      return "Response[" + status + ", " + bytes.length + " bytes]";
     }
 
     public String body() {

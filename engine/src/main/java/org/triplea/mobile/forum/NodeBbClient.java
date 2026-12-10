@@ -576,7 +576,7 @@ public final class NodeBbClient {
 
   /** The pictures of a post's HTML, by https only; the forum's emoji stay text-sized, so out. */
   public static List<URI> picturesIn(final String html, final URI forum) {
-    final Matcher tags = PICTURE.matcher(html);
+    final Matcher tags = PICTURE.matcher(html.substring(0, endOfTags(html)));
     final List<URI> pictures = new ArrayList<>();
     while (tags.find()) {
       final String tag = tags.group();
@@ -640,17 +640,52 @@ public final class NodeBbClient {
     return turn.find() ? turn.group(1).strip() + ", round " + turn.group(2) : "";
   }
 
+  /**
+   * Where the last tag of [html] ends. Regexes for whole tags ("<[^>]*>") search only up to here: behind it nothing
+   * matches, and every '<' there would scan to the end of the text, which takes minutes for a post full of them.
+   */
+  private static int endOfTags(final String html) {
+    return html.lastIndexOf('>') + 1;
+  }
+
   /** The text of a post's HTML: its paragraphs and lines kept, its tags and entities gone. */
   static String plainText(final String html) {
-    final String lines =
+    final String broken =
         html.replaceAll("(?i)<br\\s*/?>", "\n")
-            .replaceAll("(?i)</(p|h[1-6]|li|div|blockquote|pre|tr)>", "\n")
-            .replaceAll("<[^>]*>", "");
-    return StringEscapeUtils.unescapeHtml4(lines)
-        .replace(NO_BREAK_SPACE, ' ')
-        .replaceAll("[ \\t]+\\n", "\n")
+            .replaceAll("(?i)</(p|h[1-6]|li|div|blockquote|pre|tr)>", "\n");
+    // only now: the tags replaced above took their '>' with them
+    final int end = endOfTags(broken);
+    final String lines = broken.substring(0, end).replaceAll("<[^>]*>", "") + broken.substring(end);
+    return stripLineEnds(
+            StringEscapeUtils.unescapeHtml4(lines)
+                .replace(NO_BREAK_SPACE, ' ')
+                .replace("\r\n", "\n")
+                .replace('\r', '\n'))
         .replaceAll("\\n{3,}", "\n\n")
         .strip();
+  }
+
+  /**
+   * [text] without the spaces and tabs before each line break. One pass, not the regex
+   * "[ \t]+\n": that one retries every start in a long run of spaces without a line break.
+   */
+  static String stripLineEnds(final String text) {
+    final StringBuilder out = new StringBuilder(text.length());
+    // spaces and tabs not written yet: dropped if a line break follows
+    int pending = 0;
+    for (int i = 0; i < text.length(); i++) {
+      final char c = text.charAt(i);
+      if (c == ' ' || c == '\t') {
+        pending++;
+        continue;
+      }
+      if (c != '\n') {
+        out.append(text, i - pending, i);
+      }
+      pending = 0;
+      out.append(c);
+    }
+    return out.append(text, text.length() - pending, text.length()).toString();
   }
 
   Map<String, String> cookie() {

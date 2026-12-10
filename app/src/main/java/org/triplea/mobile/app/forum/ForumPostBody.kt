@@ -58,9 +58,11 @@ fun ForumPostBody(post: ThreadPost) {
 fun ForumHtml(html: String, pictures: List<URI>) {
     val linkColor = MaterialTheme.colorScheme.primary
     val styled = remember(html, linkColor) {
+        // no tag ends behind the last '>': IMG would scan to the end of the text for every "<img" there
+        val end = html.lastIndexOf('>') + 1
         AnnotatedString.fromHtml(
             // an <img> would show as a box: emoji by their alt text (the character), pictures below
-            IMG.replace(html) { tag -> if ("emoji" in tag.value) ALT.find(tag.value)?.groupValues?.get(1).orEmpty() else "" },
+            IMG.replace(html.take(end)) { tag -> if ("emoji" in tag.value) ALT.find(tag.value)?.groupValues?.get(1).orEmpty() else "" } + html.drop(end),
             linkStyles = TextLinkStyles(style = SpanStyle(color = linkColor, fontWeight = FontWeight.SemiBold)),
         )
     }

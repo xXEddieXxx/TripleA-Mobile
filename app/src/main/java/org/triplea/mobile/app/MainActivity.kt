@@ -72,7 +72,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        takeImport(intent)
+        // a recreate must not replay the launch intent (the same save imported, the same thread opened again)
+        if (savedInstanceState == null) takeImport(intent)
         setContent {
             TripleATheme {
                 Surface {
@@ -162,6 +163,11 @@ private fun AppNavigation() {
         if (navController.currentDestination?.route != "game") {
             NavArgs.forumThread = thread
             navController.navigate("forum/thread")
+        } else if (GameController.watching) {
+            // a save only looked at has nothing to lose: it goes, with the thread it came from, so Back leads home
+            NavArgs.forumThread = thread
+            navController.navigate("forum/thread") { popUpTo("home") }
+            GameController.quit()
         }
         NavArgs.pendingThread.value = null
     }

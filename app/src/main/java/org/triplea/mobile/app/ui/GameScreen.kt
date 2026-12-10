@@ -67,6 +67,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -514,12 +516,6 @@ fun GameScreen(onQuit: () -> kotlin.Unit, onOpenForum: (GameThread) -> kotlin.Un
     /** Units the scroller passes over until they move or are woken, while this game screen is open (not saved). */
     var sleepingUnits by remember(session) { mutableStateOf<Set<Unit>>(emptySet()) }
 
-    /** The sleepers of the nation moving now; in a hot-seat game the others keep theirs. */
-    fun ownSleepers(): List<Unit> {
-        val player = (pending as? MoveRequest)?.player ?: return emptyList()
-        return session.gameData.acquireReadLock().use { sleepingUnits.filter { it.owner == player } }
-    }
-
     /** The stop the scroller showed or moved from last, by territory and unit type; a new phase starts over. */
     var scrollerKey by remember(session) { mutableStateOf<Pair<String, String>?>(null) }
     /** After a move from the scroller's stop: what stayed behind there comes next. */
@@ -579,8 +575,17 @@ fun GameScreen(onQuit: () -> kotlin.Unit, onOpenForum: (GameThread) -> kotlin.Un
         sleepingUnits = if (units.all { it in sleepingUnits }) sleepingUnits - units else sleepingUnits + units
     }
 
+    /** Wakes the sleepers of the nation moving now; in a hot-seat game the others keep theirs. */
     fun wakeAllUnits() {
-        sleepingUnits = sleepingUnits - ownSleepers().toSet()
+        val player = (pending as? MoveRequest)?.player ?: return
+        val asleep = sleepingUnits
+        scope.launch {
+            // the read lock waits for the game thread: never on the main thread
+            val own = withContext(Dispatchers.Default) {
+                session.gameData.acquireReadLock().use { asleep.filterTo(HashSet()) { it.owner == player } }
+            }
+            sleepingUnits = sleepingUnits - own
+        }
     }
 
     fun planMove(request: MoveRequest, from: Territory, to: Territory, units: List<Unit>, transports: List<Unit>? = null) {
@@ -1111,6 +1116,13 @@ fun GameScreen(onQuit: () -> kotlin.Unit, onOpenForum: (GameThread) -> kotlin.Un
         Box {
             IconButton(onClick = { showMenu = true }) { Icon(Icons.Filled.MoreVert, contentDescription = "menu") }
             DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+                @Composable
+                fun Entry(label: String, action: () -> kotlin.Unit) = DropdownMenuItem(text = { Text(label) }, onClick = { showMenu = false; action() })
+                // the one used most comes first, far from the one that ends the game
+                Entry("Battle calculator") { showCalc = true }
+                Entry("Game info") { openGameInfo() }
+                Entry(if (showDetails) "Hide details panel" else "Show details panel") { showDetails = !showDetails }
+                Entry("Save game") { showSaveDialog = true }
                 // offered while the map is free in a human's own phase; while on, always, so it can be switched off
                 if (editMode || EditHelper.editAllowed(pending)) {
                     DropdownMenuItem(
@@ -1119,26 +1131,15 @@ fun GameScreen(onQuit: () -> kotlin.Unit, onOpenForum: (GameThread) -> kotlin.Un
                         onClick = { showMenu = false; switchEditMode(!editMode) },
                     )
                 }
-                DropdownMenuItem(
-                    text = { Text(if (showDetails) "Hide details panel" else "Show details panel") },
-                    onClick = { showMenu = false; showDetails = !showDetails },
-                )
-                DropdownMenuItem(text = { Text("Save game") }, onClick = { showMenu = false; showSaveDialog = true })
-                DropdownMenuItem(text = { Text("Settings") }, onClick = { showMenu = false; showSettings = true })
-                DropdownMenuItem(text = { Text("Game info") }, onClick = { showMenu = false; openGameInfo() })
-                DropdownMenuItem(text = { Text("Battle calculator") }, onClick = { showMenu = false; showCalc = true })
+                Entry("Settings") { showSettings = true }
                 GameController.forumThread?.let { thread ->
-                    DropdownMenuItem(text = { Text("Forum thread") }, onClick = { showMenu = false; onOpenForum(thread) })
-                    if (!GameController.watching) {
-                        DropdownMenuItem(text = { Text("Post save to forum") }, onClick = {
-                            showMenu = false
-                            scope.launch {
-                                manualPost = withContext(Dispatchers.Default) { GameController.manualForumPost() }
-                            }
-                        })
+                    Entry("Forum thread") { onOpenForum(thread) }
+                    if (!GameController.watching) Entry("Post save to forum") {
+                        scope.launch { manualPost = withContext(Dispatchers.Default) { GameController.manualForumPost() } }
                     }
                 }
-                DropdownMenuItem(text = { Text("Quit to menu") }, onClick = { showMenu = false; showQuitDialog = true })
+                HorizontalDivider(Modifier.padding(vertical = 8.dp))
+                Entry("Quit to menu") { showQuitDialog = true }
             }
         }
     }
@@ -1372,6 +1373,11 @@ fun GameScreen(onQuit: () -> kotlin.Unit, onOpenForum: (GameThread) -> kotlin.Un
 
             // bottom: move confirmation, phase actions (right) and the territory status line
             Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(start = edgeStart, end = edgeEnd, bottom = edgeBottom)) {
+                // what is left to place, as the desktop's place panel lists it (read again after every placement)
+                (pending as? PlaceRequest)?.let { place ->
+                    val toPlace = remember(place, madeMoves) { MoveHelper.unitsToPlace(session, place.player) }
+                    if (toPlace.isNotEmpty()) PlaceQueue(toPlace, images, Modifier.align(Alignment.CenterHorizontally).padding(bottom = 6.dp))
+                }
                 aiMove?.let { move ->
                     // what the AI just moved: flag, units, from -> to
                     val flag = remember(move.player, images) {
@@ -1848,6 +1854,26 @@ private fun findActivity(context: Context): Activity? {
 
 /** What the phase banner announces. */
 class PhaseBanner(val player: String, val step: String, val round: Int, val human: Boolean)
+
+/** The units still to place, by type with their count, and how to place them. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PlaceQueue(units: List<Unit>, images: ImageCache, modifier: Modifier = Modifier) {
+    OverlayChip(modifier.widthIn(max = 420.dp)) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            FlowRow(verticalArrangement = Arrangement.Center) {
+                units.groupBy { it.type to it.owner }.forEach { (key, group) ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        UnitIcon(images, key.first, key.second, size = 26)
+                        Text("×${group.size} ", style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+            }
+            // not "with a factory": ships, bids and new factories go elsewhere
+            Text("Tap a territory to place", style = MaterialTheme.typography.labelSmall)
+        }
+    }
+}
 
 /**
  * The phase announcement: the nation's flag and color, the phase in large type, nation and round

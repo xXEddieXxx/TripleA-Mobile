@@ -48,6 +48,12 @@ Notable changes compared to the desktop engine:
   `FileUtils.newTempFolder/createTempFile/replaceFolder`, `InstalledMap.readGameNotes` and
   `LocalizeHtml`. `org.triplea.geom.Color` has no lowercase aliases (`Color.black` is
   `Color.BLACK`).
+- `SafeObjectInputStream` does not allow `java.awt.*` (Android has none), so a save that carries
+  AWT objects fails on the JVM tests exactly as on the phone. `GameDataManager.loadDelegates`
+  loads delegate classes without initializing them before the `IDelegate` check.
+- `SafeObjectInputStream` reads `java.util.CollSer` (how a JVM serializes `List.of`, `Set.of` and
+  `Map.of`) as `org.triplea.mobile.CollSer`, which rebuilds unmodifiable collections: Android has
+  that class only from API 30, so a save written on a computer or a newer phone would not load on Android 10 otherwise (#40).
 
 The mobile specific API lives in `org.triplea.mobile`:
 

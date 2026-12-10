@@ -257,6 +257,9 @@ object GameController : HumanPlayerUiAdapter(), GameEventListener {
         this.forumThread = forumThread
         _gameOver.value = null
         _battle.value = null
+        _status.value = GameStatus()
+        forumNations.clear()
+        lastPhaseSoundPlayer = null
         // nobody plays: the loop is not started, so no nation is ever asked or run
         val newSession = LocalGameSession.create(data, data.playerList.players.associate { it.name to PlayerKind.AI_NONE }, this, this)
         newSession.addChangeListener { _dataVersion.value = _dataVersion.value + 1 }
