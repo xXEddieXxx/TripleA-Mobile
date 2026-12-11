@@ -26,6 +26,8 @@ const val DEFAULT_SERVER_URL = "https://play.triplea-mobile.de"
 data class Settings(
     // game
     val confirmPhaseEnd: Boolean = true,
+    /** The same question in online games, where it is off unless the player wants it. */
+    val confirmPhaseEndOnline: Boolean = false,
     val showPhaseBanner: Boolean = true,
     val pauseAfterCasualties: Boolean = true,
     val autoDefaultCasualties: Boolean = false,
@@ -101,6 +103,7 @@ object AppSettings {
         val defaults = Settings()
         _state.value = Settings(
             confirmPhaseEnd = prefs.getBoolean("confirmPhaseEnd", defaults.confirmPhaseEnd),
+            confirmPhaseEndOnline = prefs.getBoolean("confirmPhaseEndOnline", defaults.confirmPhaseEndOnline),
             showPhaseBanner = prefs.getBoolean("showPhaseBanner", defaults.showPhaseBanner),
             pauseAfterCasualties = prefs.getBoolean("pauseAfterCasualties", defaults.pauseAfterCasualties),
             autoDefaultCasualties = prefs.getBoolean("autoDefaultCasualties", defaults.autoDefaultCasualties),
@@ -167,6 +170,7 @@ object AppSettings {
         _state.value = next
         prefs.edit {
             putBoolean("confirmPhaseEnd", next.confirmPhaseEnd)
+            putBoolean("confirmPhaseEndOnline", next.confirmPhaseEndOnline)
             putBoolean("showPhaseBanner", next.showPhaseBanner)
             putBoolean("pauseAfterCasualties", next.pauseAfterCasualties)
             putBoolean("autoDefaultCasualties", next.autoDefaultCasualties)

@@ -41,6 +41,17 @@ sealed interface Reply {
     @Serializable @SerialName("undo")
     data class Undo(val index: Int) : Reply
 
+    /**
+     * v5: switch edit mode on or off instead of answering a move or placement question; the question follows again.
+     * On needs the other human players to accept, unless the game has [CreateGameRequest.editAutoAccept].
+     */
+    @Serializable @SerialName("edit_mode")
+    data class EditMode(val on: Boolean) : Reply
+
+    /** v5: [edits] of the game in edit mode instead of an answer to a move or placement question, applied in order up to the first that fails; the question follows again. */
+    @Serializable @SerialName("edit")
+    data class Edit(val edits: List<EditDto>) : Reply
+
     @Serializable @SerialName("battle")
     data class Battle(val territory: String, val bombingRaid: Boolean, val battleType: String) : Reply
 

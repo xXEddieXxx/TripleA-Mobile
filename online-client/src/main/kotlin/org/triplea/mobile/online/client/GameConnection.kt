@@ -56,8 +56,16 @@ import org.triplea.mobile.protocol.UpdateRequired
 import org.triplea.mobile.protocol.Watch
 import org.triplea.mobile.protocol.WatchRefused
 
-/** How the detail of a RECONNECTING starts when the game's save could not be downloaded or loaded; the server's reason, if any, follows. */
+/**
+ * How the detail of a RECONNECTING starts when the game's save could not be downloaded or loaded; the reason, if it
+ * is the server's or [UNREADABLE_SAVE], follows. A save not reached at all is [NO_CONNECTION] instead.
+ */
 const val LOAD_FAILED = "could not load the game"
+
+/** What a REST call says when it did not reach the server; the socket error is its cause. */
+internal const val NO_CONNECTION = "No connection to the server. Check your internet connection and try again."
+
+private const val UNREADABLE_SAVE = "this app cannot read the save"
 
 /**
  * The device's live link to one server game. It keeps a copy of the game in sync with the server's
@@ -409,7 +417,7 @@ class GameConnection(
         return try {
             val (newVersion, bytes) = download(atLeast)
             if (newVersion < atLeast) log.warn("Server sent save {} for version {}", newVersion, atLeast)
-            val loaded = loadServerSave(bytes) ?: throw IOException("save $newVersion is not readable")
+            val loaded = loadServerSave(bytes) ?: throw IOException(UNREADABLE_SAVE)
             data = loaded
             version = newVersion
             listener.copyChanged(loaded, newVersion)
@@ -417,8 +425,13 @@ class GameConnection(
             loaded
         } catch (e: Exception) {
             log.warn("Could not load game {}", gameId, e)
-            // only the server's own words are for the player; the log above has every other reason
-            link.dropped(ws, LOAD_FAILED + if (e is ServerException) ": ${e.message}" else "", null)
+            // the server's own words and ours are for the player; the log above has every other reason (a socket error)
+            val reason = when {
+                e.message == NO_CONNECTION -> NO_CONNECTION
+                e is ServerException || e.message == UNREADABLE_SAVE -> "$LOAD_FAILED: ${e.message}"
+                else -> LOAD_FAILED
+            }
+            link.dropped(ws, reason, null)
             ws.cancel()
             null
         }

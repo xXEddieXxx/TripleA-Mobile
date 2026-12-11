@@ -19,10 +19,16 @@ import org.triplea.mobile.app.game.GameSession
 import org.triplea.mobile.app.game.MoveRequest
 import org.triplea.mobile.app.game.PlaceRequest
 import org.triplea.mobile.app.game.UiRequest
+import org.triplea.mobile.online.EditRequest
 import org.triplea.mobile.online.UndoRequest
 import org.triplea.mobile.online.client.GameConnection
 import org.triplea.mobile.online.client.ServerApi
+import org.triplea.mobile.protocol.EditDto
 import org.triplea.mobile.protocol.ModerationNotice
+import org.triplea.mobile.protocol.Reply
+
+private const val EDIT_NOT_NOW = "Edits are possible while you move or place units"
+private const val EDIT_SENT = "The last change is still on its way"
 
 /**
  * A game hosted by the server. The device holds a copy (the connection's latest save) and answers
@@ -105,14 +111,21 @@ class OnlineSession(
     private var undoneRequest: UiRequest<*>? = null
 
     /** Ends the open move or placement question with an undo for the server; the next question's save brings the new list. */
+    private fun undo(index: Int): String? = insteadOfAnswer(UndoRequest(index), "Nothing to undo now", "Undo already sent")
+
+    override fun setEditMode(on: Boolean): String? = insteadOfAnswer(EditRequest(Reply.EditMode(on)), EDIT_NOT_NOW, EDIT_SENT)
+
+    override fun edit(edits: List<EditDto>): String? = insteadOfAnswer(EditRequest(Reply.Edit(edits)), EDIT_NOT_NOW, EDIT_SENT)
+
+    /** Fails the open move or placement question with [instead] for the client to send; null when done, else why not. */
     @Synchronized
-    private fun undo(index: Int): String? {
-        // another question (a battle dialog over the move phase) must not be answered with an undo
-        val request = GameController.pending.value?.takeIf { it is MoveRequest || it is PlaceRequest } ?: return "Nothing to undo now"
-        // one undo per question: the move list only changes with the server's next save
-        if (request === undoneRequest) return "Undo already sent"
+    private fun insteadOfAnswer(instead: RuntimeException, notNow: String, alreadySent: String): String? {
+        // another question (a battle dialog over the move phase) must not be answered with an undo or an edit
+        val request = GameController.pending.value?.takeIf { it is MoveRequest || it is PlaceRequest } ?: return notNow
+        // one per question: the game only changes with the server's next save
+        if (request === undoneRequest) return alreadySent
         undoneRequest = request
-        request.fail(UndoRequest(index))
+        request.fail(instead)
         return null
     }
 

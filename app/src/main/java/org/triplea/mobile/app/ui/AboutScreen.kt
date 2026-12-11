@@ -69,7 +69,7 @@ private const val COFFEE_URL = "https://buymeacoffee.com/xeddie"
 /** The operator's details ("Impressum"), which German law asks for. */
 private const val IMPRINT = "Eddie Endisch\nMühlenschleide 30\n41363 Jüchen\nGermany\n\nContact\nE-mail: $SUPPORT_EMAIL"
 
-private val TESTERS =listOf("Locke", "Gammer1", "MinotaurLP", "Karl582003", "Panella")
+private val TESTERS =listOf("Locke", "Gammer1", "MinotaurLP", "Karl582003", "Panella", "Tiger097")
 
 private fun appVersion(context: Context): String =
     runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: "?"

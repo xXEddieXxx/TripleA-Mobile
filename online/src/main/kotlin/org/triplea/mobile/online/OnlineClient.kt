@@ -132,6 +132,8 @@ class OnlineClient(private val ui: HumanPlayerUi, private val events: GameEventL
             block()
         } catch (e: UndoRequest) {
             Reply.Undo(e.index)
+        } catch (e: EditRequest) {
+            e.reply
         }
 
     private fun <K> IntegerMap<K>.byName(name: (K) -> String): Map<String, Int> = keySet().associate { name(it) to getInt(it) }

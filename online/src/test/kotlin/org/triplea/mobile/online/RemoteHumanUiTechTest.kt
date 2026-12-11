@@ -33,6 +33,12 @@ class RemoteHumanUiTechTest {
         override fun notify(seat: String, note: Note) = Unit
     }
 
+    private object NoDelegates : DelegateAccess {
+        override fun current() = error("no delegate needed")
+
+        override fun edit() = error("no delegate needed")
+    }
+
     private fun tech(
         category: String? = null,
         advances: List<String> = emptyList(),
@@ -51,7 +57,7 @@ class RemoteHumanUiTechTest {
         }
 
     private fun roll(data: GameData, link: QueuedLink): TechRoll {
-        val ui = RemoteHumanUi("Russians", data, link) { error("no delegate needed") }
+        val ui = RemoteHumanUi("Russians", data, link, NoDelegates)
         return ui.getTechRolls(data.playerList.getPlayerId("Russians")!!).orElseThrow()
     }
 
@@ -122,7 +128,7 @@ class RemoteHumanUiTechTest {
         val data = game(ww2v2 = false, v3 = true, tokens = false)
         val category = data.playerList.getPlayerId("Russians")!!.technologyFrontierList.frontiers[0].name
         val link = QueuedLink(tech(category = category, newTokens = 1), Reply.Done)
-        val ui = RemoteHumanUi("Russians", data, link) { error("no delegate needed") }
+        val ui = RemoteHumanUi("Russians", data, link, NoDelegates)
 
         assertThat(ui.getTechRolls(data.playerList.getPlayerId("Russians")!!)).isEmpty()
         assertThat(link.rejections).containsExactly("this map has no tech tokens")
@@ -136,7 +142,7 @@ class RemoteHumanUiTechTest {
         val category = russians.technologyFrontierList.frontiers[0]
         data.performChange(ChangeFactory.attachmentPropertyChange(russians.techAttachment, true, category.techs[0].property))
         val link = QueuedLink(tech(category = category.name, newTokens = 1), Reply.Done)
-        val ui = RemoteHumanUi("Russians", data, link) { error("no delegate needed") }
+        val ui = RemoteHumanUi("Russians", data, link, NoDelegates)
 
         assertThat(ui.getTechRolls(russians)).isEmpty()
         assertThat(link.rejections).containsExactly("the first technology of ${category.name} is already researched")
@@ -161,7 +167,7 @@ class RemoteHumanUiTechTest {
     fun selectableTechRollIsTheRevisedModelAndDoneMeansNoResearch() {
         val data = game(ww2v2 = false, selectable = true)
         val link = QueuedLink(tech(rolls = 1), Reply.Done)
-        val ui = RemoteHumanUi("Russians", data, link) { error("no delegate needed") }
+        val ui = RemoteHumanUi("Russians", data, link, NoDelegates)
 
         assertThat(ui.getTechRolls(data.playerList.getPlayerId("Russians")!!)).isEmpty()
         assertThat(link.rejections).containsExactly("choose exactly one technology")

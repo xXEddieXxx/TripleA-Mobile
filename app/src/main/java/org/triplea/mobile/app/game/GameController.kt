@@ -61,6 +61,7 @@ import org.triplea.java.collections.IntegerMap
 import org.triplea.mobile.GameEventListener
 import org.triplea.mobile.HumanPlayerUiAdapter
 import org.triplea.mobile.LocalGameSession
+import org.triplea.mobile.online.EditRequest
 import org.triplea.mobile.online.UndoRequest
 import org.triplea.mobile.MobileEngine
 import org.triplea.mobile.PlayerKind
@@ -115,13 +116,17 @@ data class BattleState(
     val lastDiceHits: Int = 0,
     /** The step the last dice belong to, e.g. "Germans fire". */
     val diceStep: String = "",
-    /** Who rolled the last dice: the attacker's or the defender's name. */
-    val lastDiceSide: String = "",
     /**
-     * Each side's dice of the current round (by attacker or defender name), grouped by the strength they were rolled at:
-     * (value, hit) pairs. Both stay until the next round, so the attacker's dice are still seen after the defender rolls.
+     * The side the last dice were rolled at, the attacker's or the defender's name: the engine reports a roll in the
+     * step "<the side that was hit> select casualties".
      */
-    val diceThisRound: Map<String, Map<Int, List<Pair<Int, Boolean>>>> = emptyMap(),
+    val lastDiceSide: String = "",
+    /** Who rolled the last dice, as the roll itself says; blank when it does not. */
+    val lastDiceRoller: String = "",
+    /** The last dice grouped by the strength they were rolled at: (value, hit) pairs. */
+    val lastDiceByStrength: Map<Int, List<Pair<Int, Boolean>>> = emptyMap(),
+    /** The game runs with Low Luck: hits are certain, one die at most is rolled for the rest of the power. */
+    val lowLuck: Boolean = false,
     /** Battle round, counted from the first step of the step list. */
     val round: Int = 1,
     val lastCasualties: List<Unit> = emptyList(),
@@ -529,8 +534,9 @@ object GameController : HumanPlayerUiAdapter(), GameEventListener {
         try {
             return request.result.get()
         } catch (e: ExecutionException) {
-            // online undo: the UI fails the pending move/placement with UndoRequest for the client to send
+            // online undo and edits: the UI fails the pending move/placement with the request for the client to send
             (e.cause as? UndoRequest)?.let { throw it }
+            (e.cause as? EditRequest)?.let { throw it }
             throw GameOverException("game stopped while waiting for user input", e)
         } catch (e: CancellationException) {
             throw GameOverException("game stopped while waiting for user input", e)
@@ -1064,6 +1070,7 @@ object GameController : HumanPlayerUiAdapter(), GameEventListener {
             type = battleType,
             attackingUnits = attackingUnits.toList(),
             defendingUnits = defendingUnits.toList(),
+            lowLuck = location.data?.let { Properties.getLowLuck(it.properties) } == true,
         )
     }
 
@@ -1083,7 +1090,6 @@ object GameController : HumanPlayerUiAdapter(), GameEventListener {
                 steps = steps,
                 round = if (newRound) it.round + 1 else it.round,
                 firedThisRound = if (newRound) emptySet() else it.firedThisRound,
-                diceThisRound = if (newRound) emptyMap() else it.diceThisRound,
                 attackingUnits = it.attackingUnits - gone,
                 defendingUnits = it.defendingUnits - gone,
                 dying = it.dying - gone,
@@ -1100,7 +1106,6 @@ object GameController : HumanPlayerUiAdapter(), GameEventListener {
                 currentStep = step,
                 round = if (newRound) it.round + 1 else it.round,
                 firedThisRound = if (newRound) emptySet() else it.firedThisRound,
-                diceThisRound = if (newRound) emptyMap() else it.diceThisRound,
                 attackingUnits = it.attackingUnits - gone,
                 defendingUnits = it.defendingUnits - gone,
                 dying = it.dying - gone,
@@ -1143,11 +1148,8 @@ object GameController : HumanPlayerUiAdapter(), GameEventListener {
             lastDiceHits = hits,
             diceStep = stepName,
             lastDiceSide = side,
-            // a side may roll twice in a round (AA or first strike, then the rest): its dice add up
-            diceThisRound = if (side.isBlank()) current.diceThisRound else {
-                val earlier = current.diceThisRound[side].orEmpty()
-                current.diceThisRound + (side to (earlier.keys + byStrength.keys).associateWith { earlier[it].orEmpty() + byStrength[it].orEmpty() })
-            },
+            lastDiceRoller = dice.playerName.orEmpty(),
+            lastDiceByStrength = byStrength,
             firedThisRound = if (side.isNotBlank()) current.firedThisRound + side else current.firedThisRound,
             log = current.log + "$stepName: rolled ${values.joinToString(" ")} ($hits hits)",
         )

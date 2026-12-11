@@ -55,7 +55,7 @@ class UnitStack(
 
 /**
  * A territory effect (weather, terrain): its map point for the marker, its icon, and a short
- * summary of what it does to units ("defence +1: infantry · no blitz: tank").
+ * summary of what it does to units, one rule a line ("Defence +1: infantry", "No blitz: tank").
  */
 class EffectMarker(val name: String, val x: Int, val y: Int, val imagePaths: List<String>, val summary: String)
 
@@ -133,6 +133,9 @@ class HistoryBlock(val round: Int, val title: String, val player: String, val ev
 /** The relationship between two nations, e.g. Germans - Russians: War. */
 class RelationshipLine(val player1: String, val player2: String, val type: String, val war: Boolean, val allied: Boolean)
 
+/** Between two resources of [resourceSummary]. */
+const val RESOURCE_SEPARATOR = "  ·  "
+
 /**
  * The nation's stock of every resource the map shows it, as desktop's resource bar does
  * ("30 PUs  ·  12 Fuel"): victory points and resources meant for other nations are left out.
@@ -142,7 +145,7 @@ fun resourceSummary(player: GamePlayer, data: GameData): String =
     data.resourceList.resources
         .filter { it.name != Constants.VPS && it.isDisplayedFor(player) }
         // no-break space: a line that wraps never parts an amount from its name
-        .joinToString("  ·  ") { "${player.resources.getQuantity(it)} ${it.name}".replace(' ', ' ') }
+        .joinToString(RESOURCE_SEPARATOR) { "${player.resources.getQuantity(it)} ${it.name}".replace(' ', ' ') }
 
 /** Amounts of resources as text ("5 PUs, 2 Mana"), zero amounts left out: a cost, or what a territory gives. */
 fun IntegerMap<Resource>.amountsText(): String =
@@ -617,14 +620,14 @@ class MapSnapshot(
                         parts += "$label ${if (bonus > 0) "+" else ""}$bonus: " + units.joinToString(", ") { it.name }
                     }
             }
-            combat(false, "attack")
-            combat(true, "defence")
+            combat(false, "Attack")
+            combat(true, "Defence")
             attachment.movementCostModifier.entries.groupBy { it.value }.forEach { (cost, entries) ->
-                parts += "move cost ${if (cost.signum() > 0) "+" else ""}$cost: " + entries.joinToString(", ") { it.key.name }
+                parts += "Move cost ${if (cost.signum() > 0) "+" else ""}$cost: " + entries.joinToString(", ") { it.key.name }
             }
-            if (attachment.noBlitz.isNotEmpty()) parts += "no blitz: " + attachment.noBlitz.joinToString(", ") { it.name }
-            if (attachment.unitsNotAllowed.isNotEmpty()) parts += "not allowed: " + attachment.unitsNotAllowed.joinToString(", ") { it.name }
-            parts.joinToString("  ·  ")
+            if (attachment.noBlitz.isNotEmpty()) parts += "No blitz: " + attachment.noBlitz.joinToString(", ") { it.name }
+            if (attachment.unitsNotAllowed.isNotEmpty()) parts += "Not allowed: " + attachment.unitsNotAllowed.joinToString(", ") { it.name }
+            parts.joinToString("\n")
         }.getOrDefault("")
 
         /**

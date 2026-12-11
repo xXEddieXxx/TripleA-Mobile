@@ -412,7 +412,28 @@ the game; a human seat on a phone is played through JSON messages (`protocol/`):
   too early, 409 not running; the server moves all of the player's seats and counts them as resigned. The
   server sends no `Clock` any more and `/vacation` and `/back` are no-ops, so the app has no vacation, "I'm
   back", clock bar, header timer, clock-skew correction or countdown in the defender banner; `Social` ignores a `Clock`.
-  The online game screen has a "Standing orders" sheet.
+  The online game screen has a "Standing orders" sheet; its casualty order is Default, Cheapest first, Weakest
+  first, Aircraft last or "My order" (`StandingOrdersDto.casualtyOrder`: the unit types of the player's nations,
+  read from the game data, moved with arrows; #84). "Game settings" in the same menu shows the lobby settings and
+  every rule of the running game read-only (`GameSettingsPage`, #85), and the "Dice" tab of Game info the dice
+  per player as the desktop's "Show Dice Stats", counted from the history's dice rolls so every device and a
+  loaded save agree (`DiceStats.kt`, #90, #98). Online the edit mode entry stands in the Multiplayer menu
+  ("Ask for edit mode", or "Edit mode" in a game that needs no consent; #98). A running game whose map is not on
+  the device offers the download when it is opened (`MissingMapDialog`, #99). Ending a phase is confirmed online
+  only with the setting "Confirm in online games too" (off by default, #101). Where a nation's turn opens
+  with its end-turn step (Feudal Japan Warlords, the minor nations of Total World War) the button reads
+  "Collect income", or "Continue" for a `NoPuEndTurnDelegate`, and asks nothing (#102). The battle window shows the last roll only (#91); with Low Luck its one
+  die and the certain hits stand in a line of their own (`LowLuckLine`, #92).
+  The Online screen keeps its last lists in the cache folder (`OnlineCache`, per server and user, deleted on
+  logout) and shows them at once; without them a spinner stands in for the tabs' empty states until the server
+  answered (#88). `ServerApi` reports an unreachable server as "No connection to the server…" with the socket
+  error as the cause, and retries a failed name lookup once (#87). A game whose save did not arrive says the
+  same, and "Could not load the game: …" names the server's reason or "this app cannot read the save" (#95).
+  While the server waits for somebody else in the player's own phase (the defender's losses, a scramble, an
+  offer, edit-mode consent), the map shows "Waiting for <user> to decide": the game info is fetched again after
+  every change of the game, not only after a step (#89). The host also continues a battle that was under way
+  when its engine was unloaded instead of asking for the battle again (`RemoteHumanUi.chooseBattle`), which
+  kept the defender's open question from being dropped when several battles were pending.
   The server never says that it answered a question itself. A defender's window (the only question the
   server answers on its own) is closed by its `DefenderNoticeClosed`, which the game socket gets too: it closes
   the dialog if it is the open question (only that one: a reloaded game may close the notice and send the same
@@ -422,8 +443,8 @@ the game; a human seat on a phone is played through JSON messages (`protocol/`):
   are single-use and two instances refreshing at once would log the user out.
 - **Away and computer nations** (protocol v4): a player to move who closed the app shows as "away" in the Games
   list and as a chip in the game (`isAway`: live `Social.presence`, which the server now also sends for fellow
-  players of running games, else `TurnInfoDto.away`). Online games offer no Hard AI (the server refuses it in
-  production), and nations a map hides get the map's AI and no row in the setup, as offline.
+  players of running games, else `TurnInfoDto.away`). Online games offer the Hard AI again (#93; a server
+  started with `HARD_AI_SEATS=false` refuses it with a 400 the app shows), and nations a map hides get the map's AI and no row in the setup, as offline.
 - **Spectators** (milestone 3b, protocol v3): the Online screen's Lobby tab lists the running games
   of others it may see (public, password or a friend's friends-only game, no seat of theirs); those
   that allow spectators (`CreateGameRequest.allowSpectators`) can be watched, a password game after
@@ -762,10 +783,11 @@ Edit mode lets a player correct a game by hand, like the desktop "Edit Mode" too
 remove units, change a territory's owner, unit damage, PUs and other resources, technologies and
 political relationships. It also lets the player move own units freely, without movement limits.
 
-- The engine's edit delegate is unchanged. The app calls it through `EditHelper`
-  (`app/.../game/`); the tool strip and dialogs live in `EditTools.kt`. Every `EditHelper` call
-  takes the engine lock, so the dialogs run them off the main thread and show the engine's
-  refusal text, if any.
+- The engine's edit delegate is unchanged. `EditHelper` (`app/.../game/`) turns every change into
+  `EditDto`s and hands them to the session: a local game applies them with `Edits.apply`
+  (`online/.../Edits.kt`), an online game sends them to the server, which applies them with the
+  same function. The tool strip and dialogs live in `EditTools.kt`. A change takes the engine
+  lock, so the dialogs run them off the main thread and show the engine's refusal text, if any.
 - It is offered only at a phase-level human request (the map is free), and the engine switches it
   off for AI turns.
 - In edit mode the engine's casualty questions kill nothing by default (desktop shows a free
@@ -784,8 +806,28 @@ political relationships. It also lets the player move own units freely, without 
   edit mode.
 - Relationship changes in the politics dialog are not checked against the map's rules (as on
   the desktop).
-- Online games have no edit mode: `EditHelper` needs the local engine (`LocalSession`), and the
-  server offers no edit delegate.
+- Online games (#86, protocol v5): the player answers their open move or placement question with
+  `Reply.EditMode` or `Reply.Edit` instead of a move (`EditRequest`, sent like an undo); the host
+  (`RemoteHumanUi.phase`) applies it and asks the question again, so every device gets the result
+  with the next save. Limits and rules:
+  - Only while the player's own move or placement question is open; purchase, politics and the
+    turn end carry no edits online.
+  - Edit mode on needs every other human player to accept, once per phase (`HostLink.editConsent`: the server
+    asks them like a political offer out of turn, so their defender mode and window apply and no
+    answer declines), unless the lobby option "Edit mode without asking"
+    (`editAutoAccept`, default off) is set; a rated game always asks. A player the AI stands in
+    for (away) cannot accept, so the request is refused until they are back. A game unloaded while
+    it waits for the answer drops the request; the player asks again.
+  - The host switches edit mode off when the phase ends: battles in edit mode kill nothing, and
+    the next player did not ask for it. The app therefore shows no edit-mode battle warnings online.
+    A game the server resumes from a save taken in edit mode (restart, unload) goes on in it for
+    the same player and phase, so the phones' copy stays right; when an AI plays that phase now
+    (a seat changed hands) it starts with edit mode off. Edit mode found on in a phase nobody
+    accepted it for is switched off before the question is asked.
+  - Names and ids come from a device: `Edits` checks them, caps new units (1,000 a step, 20,000 on
+    the map) and resources, refuses the engine's internal relations,
+    and a refusal reaches the player as an engine error.
+  - Spectators and replays have no edit tools.
 
 ## Known gaps
 

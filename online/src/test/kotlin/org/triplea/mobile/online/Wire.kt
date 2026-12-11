@@ -72,6 +72,15 @@ internal class Wire(private val host: GameData) : HostLink {
         return viaClientJson(answer)
     }
 
+    /** What the other players answer to edit mode: null accepts. */
+    var consentRefusal: String? = null
+    val consentAsked = mutableListOf<String>()
+
+    override fun editConsent(seat: String): String? {
+        consentAsked += seat
+        return consentRefusal
+    }
+
     override fun reject(questionId: Long, reason: String) {
         rejections += viaServerJson(Rejected(questionId, reason)).reason
     }

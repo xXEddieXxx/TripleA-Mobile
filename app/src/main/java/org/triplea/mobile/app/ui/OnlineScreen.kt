@@ -130,16 +130,24 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.triplea.mobile.app.AppSettings
+import org.triplea.mobile.MobileEngine
 import org.triplea.mobile.app.NavArgs
+import org.triplea.mobile.app.maps.DownloadState
+import org.triplea.mobile.app.maps.ListingState
+import org.triplea.mobile.app.maps.MapDownloadManager
+import org.triplea.mobile.app.maps.MapEntry
+import java.util.Locale
 import org.triplea.mobile.app.push.PushPlatform
 import org.triplea.mobile.app.R
 import org.triplea.mobile.app.game.GameController
 import org.triplea.mobile.app.online.LobbyLists
 import org.triplea.mobile.app.online.OnlineApi
+import org.triplea.mobile.app.online.OnlineCache
 import org.triplea.mobile.app.online.Social
 import org.triplea.mobile.app.online.TurnCheckWorker
 import org.triplea.mobile.app.online.UserIcons
@@ -210,6 +218,8 @@ fun OnlineScreen(
     var watchLocked by remember { mutableStateOf<GameInfoDto?>(null) }
     // a locked password game whose Join asks for the password first, before any seat is taken
     var joinLocked by remember { mutableStateOf<GameInfoDto?>(null) }
+    // a running game that was opened without its map on this device, and whether to watch it
+    var missingMap by remember { mutableStateOf<Pair<GameInfoDto, Boolean>?>(null) }
     var showJoinByCode by remember { mutableStateOf(false) }
     var showMenu by remember { mutableStateOf(false) }
     var tab by rememberSaveable { mutableIntStateOf(0) }
@@ -219,6 +229,14 @@ fun OnlineScreen(
 
     var loadJob by remember { mutableStateOf<Job?>(null) }
     var activeJob by remember { mutableStateOf<Job?>(null) }
+    // the lists are the server's (or the last visit's, from OnlineCache): until then an empty list means "not known yet"
+    var loaded by remember { mutableStateOf(false) }
+    // why the last reload failed; gone with the next one that works (the social socket's reconnect starts it)
+    var loadError by remember { mutableStateOf<String?>(null) }
+    val context = LocalContext.current
+
+    /** Whose lists [OnlineCache] holds: another server or user never sees them. */
+    fun account() = "${settings.serverUrl}|$username"
 
     /**
      * Runs [call] off the main thread with the spinner on ([runBusy]); success runs [done] on Main. A refused
@@ -238,12 +256,20 @@ fun OnlineScreen(
             try {
                 val (mine, lobby, friendList) = withContext(Dispatchers.IO) {
                     Social.resetPresence()
-                    Triple(server.games(), server.lobby(), server.friends()).also { Social.loadBlocks() }
+                    // at once, not one after the other: three round trips in the time of one
+                    val mine = async { server.games() }
+                    val lobby = async { server.lobby() }
+                    val friendList = async { server.friends() }
+                    Triple(mine.await(), lobby.await(), friendList.await()).also { Social.loadBlocks() }
                 }
                 val me = username.orEmpty()
                 games = pushed.fold(mine) { list, update -> LobbyLists.mine(list, update, me) }
                 lobbyGames = pushed.fold(lobby) { list, update -> LobbyLists.lobby(list, update, me) }
                 friends = friendList
+                loaded = true
+                loadError = null
+                val account = account()
+                scope.launch(Dispatchers.IO) { OnlineCache.write(context, account, OnlineCache.Lists(mine, lobby, friendList)) }
                 Social.friendsLoaded(friendList)
                 // the indicator is optional and never delays the lists: an older server answers 404 (hidden), other failures keep the last value
                 activeJob?.cancel()
@@ -264,7 +290,7 @@ fun OnlineScreen(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                error = e.message ?: e.javaClass.simpleName
+                loadError = e.message ?: e.javaClass.simpleName
                 username = tokens.tokens?.username // a refused refresh logged out: back to the login form
             }
         }
@@ -273,6 +299,8 @@ fun OnlineScreen(
     fun clearLists() {
         loadJob?.cancel()
         activeJob?.cancel()
+        loaded = false
+        loadError = null
         games = emptyList()
         lobbyGames = emptyList()
         friends = emptyList()
@@ -308,6 +336,11 @@ fun OnlineScreen(
             return@run
         }
         if (game.status != "running") error("This game is over")
+        // its map is not on this device: the download is offered instead of failing at the first save (#99)
+        if (MobileEngine.listInstalledGames().none { sameMap(it.mapName, game.mapName) }) {
+            scope.launch { if (!replaced()) missingMap = game to spectate }
+            return@run
+        }
         val session = if (spectate && game.visibility == "password") {
             forgettingUnlock(id) { GameController.startOnline(server, game, username.orEmpty(), spectate) }
         } else {
@@ -339,7 +372,20 @@ fun OnlineScreen(
             Manifest.permission.POST_NOTIFICATIONS.takeIf { Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU },
         ).takeIf { it.isNotEmpty() }?.let { permissions.launch(it.toTypedArray()) }
     }
-    val context = LocalContext.current
+    // the last visit's lists until the server's arrive; a logout takes them off the device
+    LaunchedEffect(username, settings.serverUrl) {
+        val account = account()
+        val loggedIn = username != null
+        val cached = withContext(Dispatchers.IO) {
+            if (loggedIn) OnlineCache.read(context, account) else null.also { OnlineCache.clear(context) }
+        }
+        if (cached != null && !loaded) {
+            games = cached.games
+            lobbyGames = cached.lobby
+            friends = cached.friends
+            loaded = true
+        }
+    }
     LaunchedEffect(username, api, mustRename) {
         val server = api.getOrNull()
         if (username != null && !mustRename && server != null) Social.start(server) else Social.stop()
@@ -426,7 +472,7 @@ fun OnlineScreen(
     ) { padding ->
         // edge to edge: the keyboard would cover the lobby chat field without imePadding
         Column(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding().padding(horizontal = 16.dp)) {
-            error?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(vertical = 8.dp)) }
+            (error ?: loadError)?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(vertical = 8.dp)) }
             if (busy) CircularProgressIndicator(Modifier.padding(8.dp).align(Alignment.CenterHorizontally))
             val me = username
             if (me == null) {
@@ -474,7 +520,13 @@ fun OnlineScreen(
                 modifier = Modifier.weight(1f).fillMaxWidth(),
             ) {
             Column(Modifier.fillMaxSize()) {
-            when (tab) {
+            val shown = when (tab) { 0 -> games; 1 -> lobbyGames; else -> friends }
+            // nothing known yet: a tab's "No games yet" would be a guess; scrollable so the pull to refresh works
+            if (!loaded && shown.isEmpty()) {
+                Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), contentAlignment = Alignment.Center) {
+                    if (loadError == null) CircularProgressIndicator() else Text("Pull down to try again.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            } else when (tab) {
                 0 -> GamesTab(
                     games, me, previews, busy, onNew = { onOpenSetup(null) }, onJoinByCode = { showJoinByCode = true },
                     onDecline = { game -> change { server -> LobbyLists.invitedSeats(game, me).forEach { server.leave(game.id, it) } } },
@@ -501,6 +553,13 @@ fun OnlineScreen(
         GamePasswordDialog("Password for ${game.gameName}", "Join", checkLength = false, onDismiss = { joinLocked = null }) { password ->
             joinLocked = null
             join(game, password)
+        }
+    }
+    missingMap?.let { (game, spectate) ->
+        MissingMapDialog(game.mapName, onDismiss = { missingMap = null }) {
+            missingMap = null
+            // with the game as it was read: one that is only watched cannot be fetched by its id
+            open(game.id, spectate, known = game)
         }
     }
     watchLocked?.let { game ->
@@ -1288,6 +1347,51 @@ private fun TextDialog(
  * Reads an invite (the code, or "gameId:code" as the copy button shares it), looks the game up with [find] and offers
  * its open seats; [onJoin] gets the game id, the code and the chosen nation.
  */
+/** A running game's map is not on this device: offers its download and calls [onInstalled] once it is there. */
+@Composable
+private fun MissingMapDialog(mapName: String, onDismiss: () -> kotlin.Unit, onInstalled: () -> kotlin.Unit) {
+    val key = MapEntry.normalizeName(mapName)
+    val listing by MapDownloadManager.listing.collectAsState()
+    val downloads by MapDownloadManager.downloads.collectAsState()
+    val installed by MapDownloadManager.installed.collectAsState()
+    // only a download seen here opens the game: a map that is there but unreadable must not open it in a loop
+    var started by remember { mutableStateOf(key in MapDownloadManager.downloads.value) }
+    LaunchedEffect(Unit) { if (listing is ListingState.Idle) MapDownloadManager.refreshListing() }
+    LaunchedEffect(installed) { if (started && key in installed) onInstalled() }
+    val entry = (listing as? ListingState.Loaded)?.maps?.firstOrNull { it.normalizedName == key }
+    val download = downloads[key]
+    val map = entry?.name ?: mapName
+    AppDialog(
+        title = "Map needed",
+        onDismiss = onDismiss,
+        buttons = {
+            // a running download goes on in the background; the game opens with the next tap on it
+            TextButton(onClick = onDismiss) { Text("Close") }
+            if (entry != null && (download == null || download is DownloadState.Failed)) {
+                Button(onClick = { started = true; MapDownloadManager.dismissError(entry); MapDownloadManager.download(entry) }) {
+                    Text(if (download == null) "Download" else "Retry")
+                }
+            }
+        },
+    ) {
+        Text(
+            when {
+                download is DownloadState.Downloading -> "Downloading $map" + (download.fraction?.let { " ${(it * 100).toInt()}%" } ?: "…")
+                download is DownloadState.Installing -> "Installing $map…"
+                download is DownloadState.Failed -> download.message
+                entry != null -> "This game is played on $map, which is not on this device. Download it" +
+                    (entry.sizeBytes?.let { String.format(Locale.ROOT, " (%.0f MB)", it / 1_048_576.0) } ?: "") + " to open the game."
+                listing is ListingState.Error -> "This game is played on $map, which is not on this device. The map list could not be loaded: " +
+                    "get the map from Maps on the home screen."
+                listing is ListingState.Loaded -> "This game is played on $map, which is not on this device and not in the map list."
+                else -> "Looking up $map…"
+            },
+            style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.padding(horizontal = 20.dp),
+        )
+    }
+}
+
 @Composable
 private fun JoinByCodeDialog(
     find: suspend (code: String) -> GameInfoDto,

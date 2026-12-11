@@ -43,6 +43,18 @@ internal object Samples {
         Reply.Tech(category = null, advances = listOf("heavyBomber"), rolls = 1, newTokens = 0, whoPays = mapOf("Russians" to 5)),
         Reply.Move(MoveDto(listOf(UNIT), listOf("red north 2", "blue north 2"), seaTransports = mapOf(UNIT to UNIT2))),
         Reply.Undo(0),
+        Reply.EditMode(on = true),
+        Reply.Edit(
+            listOf(
+                EditDto.AddUnits("red capitol", "Russians", mapOf("infantry" to 2)),
+                EditDto.RemoveUnits("red capitol", listOf(UNIT)),
+                EditDto.Owner("blue north 2", "Neutral"),
+                EditDto.Damage("red capitol", hit = mapOf(UNIT to 1), bombing = mapOf(UNIT2 to 3)),
+                EditDto.Resource("Russians", "PUs", 40),
+                EditDto.Techs("Russians", add = listOf("heavyBomber"), remove = listOf("rocket")),
+                EditDto.Relationship("Russians", "Italians", "war"),
+            ),
+        ),
         Reply.Battle("blue north 2", bombingRaid = false, battleType = "NORMAL"),
         Reply.Place(listOf(UNIT), "red capitol"),
         Reply.Choice("politicalActionAttachment_Russians_toWar"),

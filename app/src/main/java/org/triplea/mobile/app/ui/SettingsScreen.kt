@@ -82,6 +82,11 @@ private fun SettingsContent(modifier: Modifier = Modifier) {
             settings.confirmPhaseEnd,
         ) { v -> AppSettings.update { it.copy(confirmPhaseEnd = v) } }
         SwitchRow(
+            "Confirm in online games too",
+            "The same question in online games. Off: Done and End turn end the phase at once, unless units are left to place.",
+            settings.confirmPhaseEndOnline,
+        ) { v -> AppSettings.update { it.copy(confirmPhaseEndOnline = v) } }
+        SwitchRow(
             "Explain battles",
             "A short card in the battle window tells how dice, hits and losses work. Got it hides it; switch it on again here.",
             settings.showBattleHelp,

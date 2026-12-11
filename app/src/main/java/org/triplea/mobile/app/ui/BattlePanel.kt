@@ -119,12 +119,13 @@ fun BattleWindow(
     val dyingSet = remember(battle.dying) { battle.dying.toHashSet() }
     val attackGroups = remember(battle.attackingUnits, strengths, dyingSet) { groupByStrength(battle.attackingUnits, strengths?.attackers, dyingSet) }
     val defendGroups = remember(battle.defendingUnits, strengths, dyingSet) { groupByStrength(battle.defendingUnits, strengths?.defenders, dyingSet) }
-    // both sides' dice of this round, so the attacker's stay in sight after the defender rolled
-    val attackerDice = battle.diceThisRound[battle.attacker].orEmpty()
-    val defenderDice = battle.diceThisRound[battle.defender].orEmpty()
-    val strengthsPresent = remember(attackGroups, defendGroups, attackerDice, defenderDice) {
-        (attackGroups.keys + defendGroups.keys + attackerDice.keys + defenderDice.keys).filter { it >= 0 }.sorted()
+    // a low luck die is rolled at the rest of the side's power, not at a unit strength: it gets its own line below
+    val rowDice = if (battle.lowLuck) emptyMap() else battle.lastDiceByStrength
+    val strengthsPresent = remember(attackGroups, defendGroups, rowDice) {
+        (attackGroups.keys + defendGroups.keys + rowDice.keys).filter { it >= 0 }.sorted()
     }
+    val attackerRolled = battle.lastDiceSide == battle.attacker && battle.lastDice.isNotEmpty()
+    val defenderRolled = battle.lastDiceSide == battle.defender && battle.lastDice.isNotEmpty()
     val status = battleStatus(battle, casualtyRequest, notice)
     // losses are chosen right on the front line: tapping a unit of the side that was hit marks it
     val choice = remember(casualtyRequest) { casualtyRequest?.let { CasualtyChoice(it) } }
@@ -237,8 +238,8 @@ fun BattleWindow(
                         strength = strength,
                         attackers = attackGroups[strength].orEmpty(),
                         defenders = defendGroups[strength].orEmpty(),
-                        attackerDice = attackerDice[strength].orEmpty(),
-                        defenderDice = defenderDice[strength].orEmpty(),
+                        attackerDice = if (attackerRolled) rowDice[strength].orEmpty() else emptyList(),
+                        defenderDice = if (defenderRolled) rowDice[strength].orEmpty() else emptyList(),
                         attackerColor = attackerColor,
                         defenderColor = defenderColor,
                         images = images,
@@ -248,6 +249,8 @@ fun BattleWindow(
                         compact = compact,
                     )
                 }
+
+                if (battle.lowLuck) LowLuckLine(battle)
 
                 // ---- losses so far, round by round, under each side (compact: next to the names)
                 if (!compact && (battle.lossesByRound.isNotEmpty() || choosing > 0)) {
@@ -485,7 +488,7 @@ private fun battleStatus(b: BattleState, request: CasualtyRequest?, notice: Casu
         Tone.ACT,
     )
     b.lastDice.isNotEmpty() && b.lastDiceSide.isNotBlank() -> BattleStatus(
-        "${b.lastDiceSide}: ${b.lastDice.size} dice, ${b.lastDiceHits} hit(s). A die at or below the strength is a hit.",
+        "${b.lastDiceRoller.ifBlank { b.lastDiceSide }}: ${b.lastDice.size} dice, ${b.lastDiceHits} hit(s). A die at or below the strength is a hit.",
         Tone.WAIT,
     )
     b.currentStep.isNotBlank() -> BattleStatus("${b.currentStep}…", Tone.WAIT)
@@ -705,6 +708,35 @@ private fun DiceStack(dice: List<Pair<Int, Boolean>>, size: Int = 15) {
 
 private const val MAX_STACK = 12
 
+/**
+ * Low luck: a side's power divided by the dice sides hits for certain and one die decides the rest, so the line says
+ * so and shows that die (none when the power divides evenly).
+ */
+@Composable
+private fun LowLuckLine(battle: BattleState) {
+    val die = battle.lastDiceByStrength.entries.firstOrNull()?.let { (atMost, dice) -> dice.firstOrNull()?.let { Triple(it.first, atMost, it.second) } }
+    Row(
+        Modifier.fillMaxWidth().padding(top = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (die != null) Die(die.first, die.third, size = 18)
+        Text(
+            if (battle.diceStep.isBlank()) "Low luck: hits are certain, one die at most decides the rest."
+            else lowLuckText(battle.lastDiceRoller, battle.lastDiceHits, die),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+/** What a low luck roll of [side] gave; [die]: its value, the number it had to roll at or below, and whether it hit. */
+internal fun lowLuckText(roller: String, hits: Int, die: Triple<Int, Int, Boolean>?): String {
+    val certain = hits - if (die?.third == true) 1 else 0
+    val roll = die?.let { (value, atMost, hit) -> "rolled $value, needed $atMost or less: ${if (hit) "hit" else "miss"}" } ?: "no die rolled"
+    return "Low luck · ${roller.ifBlank { "Roll" }}: $certain certain ${if (certain == 1) "hit" else "hits"}, $roll"
+}
+
 /** "−3", with the losses being chosen added ("−3 · choosing"); null when there are none. */
 internal fun lossText(lost: Int, choosing: Int): String? = when {
     choosing > 0 -> "−${lost + choosing} · choosing"
@@ -782,8 +814,9 @@ class TileState(val chosen: Int, val damaged: Int = 0, val onTap: () -> kotlin.U
  */
 @Composable
 private fun UnitTile(group: UnitGroup, images: ImageCache?, tile: TileState? = null, size: Int = 34) {
-    // marked while the player chooses, and afterwards until the engine removes the unit
-    val lost = if (tile != null) tile.chosen else group.dying
+    // marked while the player chooses, and afterwards until the engine removes the unit: losses of an earlier
+    // hit in this round stay marked while more are chosen (#96)
+    val lost = (tile?.chosen ?: 0) + group.dying
     val marked = lost > 0
     val hurt = tile != null && tile.damaged > 0
     Row(

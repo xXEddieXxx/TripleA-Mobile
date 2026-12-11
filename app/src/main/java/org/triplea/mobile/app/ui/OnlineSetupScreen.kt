@@ -107,7 +107,11 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -185,8 +189,6 @@ internal fun paceIcon(control: TimeControlDto?) = when (control?.type) {
 }
 
 /** The computer seats of the dropdown: server kind and label. */
-// the Hard AI keeps its label for games that already have one; the menu no longer offers it (the server runs it for
-// one game at a time, so it would slow every game)
 private val computerSeats = listOf("EASY_AI" to "Easy AI", "FAST_AI" to "Fast AI", "HARD_AI" to "Hard AI", "DOES_NOTHING" to "Does nothing")
 
 /** A seat as the nation rows and the game cards show it: the player (✓ when ready), "Free" or the AI. */
@@ -311,6 +313,7 @@ fun OnlineSetupScreen(
             rated = old?.rated ?: false,
             abandonAfterDays = old?.abandonAfterDays ?: 30,
             autoCasualties = old?.autoCasualties ?: true,
+            editAutoAccept = old?.editAutoAccept ?: false,
             // a map change keeps the rules the new game has too
             options = validRules(data, old?.options.orEmpty()),
             title = old?.title,
@@ -747,6 +750,40 @@ private fun SettingsSheet(
     if (naming) GameTitleDialog(game.title, onDismiss = { naming = false }) { title -> naming = false; onPatch(UpdateGameRequest(title = title)) }
 }
 
+/**
+ * The settings of a running online game, read-only (the game menu's "Game settings"): what the lobby set (who can
+ * join, pace, rating, automatic casualties, ...) and below every rule of [data], the game as it runs.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun GameSettingsPage(game: GameInfoDto, data: GameData, onBack: () -> kotlin.Unit) {
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("Game settings") },
+                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "back") } },
+            )
+        },
+    ) { padding ->
+        GameOptionsList(data, readOnly = true, Modifier.padding(padding)) {
+            Column {
+                fun onOff(on: Boolean) = if (on) "On" else "Off"
+                SettingsLine(Icons.Filled.Edit, "Name", game.title ?: game.gameName, false) {}
+                SettingsLine(Icons.Filled.Public, "Map", game.mapName, false) {}
+                SettingsLine(visibilityIcon(game.visibility), "Who can join", visibilityLabel(game), false) {}
+                SettingsLine(paceIcon(game.timeControl), "Pace", paceLabel(game.timeControl), false) {}
+                SettingsLine(Icons.Filled.Leaderboard, "Rating", if (game.rated) "Rated" else "Unrated", false) {}
+                SettingsLine(Icons.Filled.Shield, "Automatic casualties", onOff(game.autoCasualties), false) {}
+                SettingsLine(Icons.Filled.Edit, "Edit mode without asking", onOff(game.editAutoAccept), false) {}
+                SettingsLine(Icons.Filled.Timer, "Abandoned after 30 days", onOff(game.abandonAfterDays > 0), false) {}
+                // link games are seen by their players only, so nobody could watch them
+                if (game.visibility != "link") SettingsLine(Icons.Filled.Visibility, "Spectators", onOff(game.allowSpectators), false) {}
+                SettingsLine(Icons.Filled.Rule, "Rules", if (game.options.isEmpty()) "Standard" else "${game.options.size} changed", false) {}
+            }
+        }
+    }
+}
+
 @Composable
 private fun SettingsLine(icon: ImageVector, label: String, value: String, enabled: Boolean, onClick: () -> kotlin.Unit) {
     Row(
@@ -916,7 +953,7 @@ private fun SeatRow(seat: SeatDto, me: String, inLobby: Boolean, onClick: (() ->
  * Who plays [title], a nation or a faction with all its [seats]. The creator picks with [choose] (seat kind, username):
  * themselves, a friend, nobody yet or a computer player; [actions] are what else the user can do with these seats.
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun SeatSheet(
     title: String,
@@ -968,8 +1005,14 @@ private fun SeatSheet(
                     "Leave free", "Anyone who can join may take it", now?.first == "OPEN", null,
                 ) { pick("OPEN") }
                 Heading("Computer")
-                Row(Modifier.padding(top = 4.dp, bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    computerSeats.filter { it.first != "HARD_AI" }.forEach { (kind, label) ->
+                // two rows of two: four in one row break the labels on narrow screens and large fonts
+                FlowRow(
+                    Modifier.padding(top = 4.dp, bottom = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    maxItemsInEachRow = 2,
+                ) {
+                    computerSeats.forEach { (kind, label) ->
                         val selected = now?.first == kind
                         OutlinedButton(
                             onClick = { pick(kind) },
@@ -1091,6 +1134,7 @@ private fun MoreDialog(game: GameInfoDto, editable: Boolean, onDismiss: () -> ko
     var abandon by remember { mutableStateOf(game.abandonAfterDays > 0) }
     var allowSpectators by remember { mutableStateOf(game.allowSpectators) }
     var autoCasualties by remember { mutableStateOf(game.autoCasualties) }
+    var editAutoAccept by remember { mutableStateOf(game.editAutoAccept) }
     // link games are seen by their players only, so nobody could watch them
     val spectatorsPossible = game.visibility != "link"
     AppDialog(
@@ -1105,6 +1149,7 @@ private fun MoreDialog(game: GameInfoDto, editable: Boolean, onDismiss: () -> ko
                             abandonAfterDays = if (abandon) 30 else 0,
                             allowSpectators = allowSpectators,
                             autoCasualties = autoCasualties.takeIf { it != game.autoCasualties },
+                            editAutoAccept = editAutoAccept.takeIf { it != game.editAutoAccept },
                         ),
                     )
                 }) { Text("Apply") }
@@ -1116,18 +1161,32 @@ private fun MoreDialog(game: GameInfoDto, editable: Boolean, onDismiss: () -> ko
                 Text("What these do", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
                 InfoButton(
                     "Options",
-                    "Automatic casualties: battle losses are picked automatically (cheapest units first) so nobody waits; turn off to choose them yourself. " +
-                        "Abandoned after 30 days: a player who leaves a question unanswered for 30 days is resigned (counts as a loss); " +
-                        "the Fast AI plays on unless only one side of players is left, which then wins. " +
-                        "Spectators see the game a few saves late (not in invite-code games).",
+                    buildAnnotatedString {
+                        OPTION_HELP.forEachIndexed { index, (option, what) ->
+                            if (index > 0) append("\n\n")
+                            withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(option) }
+                            append("\n$what")
+                        }
+                    },
                 )
             }
             SwitchRow("Automatic casualties", Icons.Filled.Shield, autoCasualties, editable) { autoCasualties = it }
+            SwitchRow("Edit mode without asking", Icons.Filled.Edit, editAutoAccept, editable && !game.rated) { editAutoAccept = it }
             SwitchRow("Abandoned after 30 days", Icons.Filled.Timer, abandon, editable) { abandon = it }
             if (spectatorsPossible) SwitchRow("Spectators", Icons.Filled.Visibility, allowSpectators, editable) { allowSpectators = it }
         }
     }
 }
+
+/** The lobby options in the order of their switches, each with what it does in a line or two. */
+private val OPTION_HELP = listOf(
+    "Automatic casualties" to "Battle losses are picked for you, cheapest units first, so nobody waits. Off: you choose them.",
+    "Edit mode without asking" to "A player may change units, owners and resources by hand in their own move or placement phase. " +
+        "Off, and always in a rated game: the other players must accept first.",
+    "Abandoned after 30 days" to "A player who does not answer for 30 days is resigned and takes the loss. " +
+        "The Fast AI plays on, unless only one side is left: that side wins.",
+    "Spectators" to "Others can watch, a few saves behind. Not in invite-code games.",
+)
 
 /** An icon, a short label and a switch; the whole row toggles unless not [enabled]. */
 @Composable

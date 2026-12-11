@@ -6,7 +6,7 @@ import kotlinx.serialization.json.Json
  * Bump on every change to the messages that the other side cannot read. ProtocolTest fails until
  * the golden file of the new version exists.
  */
-const val PROTOCOL_VERSION = 4
+const val PROTOCOL_VERSION = 5
 
 /**
  * The oldest app version the server still plays with: the release and the beta app share one server, and players update late.

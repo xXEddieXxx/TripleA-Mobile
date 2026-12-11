@@ -72,6 +72,9 @@ class GameConnectionTest {
 
     @Volatile private var saveCode = 200
 
+    /** Sent instead of the real save. */
+    @Volatile private var saveBody: ByteArray? = null
+
     @Volatile private var refusedUpgrades = 0
 
     @Volatile private var failedRefreshes = 0
@@ -100,8 +103,9 @@ class GameConnectionTest {
                         saveRequested.countDown()
                         saveQueries += request.url.query.orEmpty()
                         saveGate?.await(20, TimeUnit.SECONDS)
-                        if (saveCode != 200) MockResponse.Builder().code(saveCode).body("""{"error":"Internal error"}""").build()
-                        else MockResponse.Builder().addHeader("X-Game-Version", "3").body(Buffer().write(save)).build()
+                        if (saveCode == NO_ANSWER) MockResponse.Builder().onResponseStart(mockwebserver3.SocketEffect.CloseSocket()).build()
+                        else if (saveCode != 200) MockResponse.Builder().code(saveCode).body("""{"error":"Internal error"}""").build()
+                        else MockResponse.Builder().addHeader("X-Game-Version", "3").body(Buffer().write(saveBody ?: save)).build()
                     }
                     else -> MockResponse.Builder().code(404).build()
                 }
@@ -395,6 +399,28 @@ class GameConnectionTest {
     }
 
     @Test
+    fun `a save that does not arrive is no connection, not a game that cannot load`() {
+        saveCode = NO_ANSWER
+        val socket = open()
+
+        socket.sendMessage(Question(10, "g1", "Russians", 3, Ask.Purchase("Russians", false, false)))
+
+        val reported = generateSequence { states.poll(10, TimeUnit.SECONDS) }.first { it.first == GameConnection.State.RECONNECTING }
+        assertThat(reported.second).startsWith("No connection to the server")
+    }
+
+    @Test
+    fun `a save this app cannot read says so`() {
+        saveBody = java.io.ByteArrayOutputStream().also { java.util.zip.GZIPOutputStream(it).use { zip -> zip.write("not a save".toByteArray()) } }.toByteArray()
+        val socket = open()
+
+        socket.sendMessage(Question(10, "g1", "Russians", 3, Ask.Purchase("Russians", false, false)))
+
+        val reported = generateSequence { states.poll(10, TimeUnit.SECONDS) }.first { it.first == GameConnection.State.RECONNECTING }
+        assertThat(reported.second).isEqualTo("could not load the game: this app cannot read the save")
+    }
+
+    @Test
     fun `a save that cannot load backs off longer each time although the server keeps talking`() {
         saveCode = 500
         var socket = open()
@@ -526,6 +552,9 @@ class GameConnectionTest {
     }
 
     private companion object {
+        /** A [saveCode]: the server closes the connection instead of answering. */
+        const val NO_ANSWER = -1
+
         /** The minimap at its start, as the server would send it. */
         val save: ByteArray by lazy {
             MobileEngine.configure(Files.createTempDirectory("online-client-test"))

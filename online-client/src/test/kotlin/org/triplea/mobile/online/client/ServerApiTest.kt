@@ -266,6 +266,16 @@ class ServerApiTest {
     }
 
     @Test
+    fun `a server that cannot be reached is reported in plain words, the socket error as the cause`() {
+        server.close()
+
+        assertThatThrownBy { api.login("alice", "secret") }
+            .isInstanceOf(java.io.IOException::class.java)
+            .hasMessageStartingWith("No connection to the server")
+            .hasCauseInstanceOf(java.io.IOException::class.java)
+    }
+
+    @Test
     fun `errors carry the server's text`() {
         store.tokens = TokensDto("a1", "r1", 900, "alice")
         server.enqueue(json(404, """{"error":"No such game"}"""))

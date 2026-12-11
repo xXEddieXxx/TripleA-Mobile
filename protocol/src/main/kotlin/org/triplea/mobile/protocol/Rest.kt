@@ -95,6 +95,8 @@ data class CreateGameRequest(
     val options: Map<String, String> = emptyMap(),
     /** v4: every player's out-of-turn casualty choices are answered at once by their standing order (cheapest first when the player has no order). */
     val autoCasualties: Boolean = true,
+    /** v5: a player switches edit mode on ([Reply.EditMode]) without the other players being asked to accept. */
+    val editAutoAccept: Boolean = false,
     /** v4: the password of a password game (4 to 64 characters); ignored for the other visibilities. */
     val password: String? = null,
     /** v4: the name the creator gives the game in the lobby (3 to 40 characters, trimmed); null shows [gameName]. */
@@ -115,7 +117,9 @@ data class TakeOverRequest(val username: String)
 
 /**
  * A player's standing orders in one game: the answers out of turn when they are not asked (null: the
- * engine default answer). [casualties]: cheapest_first (by production cost) or aircraft_last;
+ * engine default answer). [casualties]: cheapest_first (by production cost), weakest_first (the lowest attack
+ * for the side that moves, else the lowest defence; ties by cost), aircraft_last or custom: by [casualtyOrder],
+ * unit type names of which the first dies first (types it does not name die after them, cheapest first);
  * [scramble] and [retreat]: never; [offers] (political and user-action offers): decline or ask. never
  * and decline answer at once, also in hybrid mode; ask always asks, as in live mode. [defenderMode]:
  * live, hybrid or standing; only read here, PUT /games/{id}/defender-mode sets it.
@@ -127,6 +131,7 @@ data class StandingOrdersDto(
     val offers: String? = null,
     val retreat: String? = null,
     val defenderMode: String = "hybrid",
+    val casualtyOrder: List<String> = emptyList(),
 )
 
 /**
@@ -202,6 +207,8 @@ data class GameInfoDto(
     val options: Map<String, String> = emptyMap(),
     /** See [CreateGameRequest.autoCasualties]. */
     val autoCasualties: Boolean = true,
+    /** See [CreateGameRequest.editAutoAccept]. */
+    val editAutoAccept: Boolean = false,
     /** v4: the creator's name for the game ([CreateGameRequest.title]); null: none, show [gameName]. */
     val title: String? = null,
 )
@@ -232,6 +239,7 @@ data class UpdateGameRequest(
     /** Replaces the game options as a whole (see [CreateGameRequest.options]); null keeps them. */
     val options: Map<String, String>? = null,
     val autoCasualties: Boolean? = null,
+    val editAutoAccept: Boolean? = null,
     /** v4: a new password; needed when [visibility] becomes password, null keeps the current one. */
     val password: String? = null,
     /** v4: a new name for the lobby ([CreateGameRequest.title]); null keeps it, "" removes it. */

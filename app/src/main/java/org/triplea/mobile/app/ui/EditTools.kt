@@ -68,7 +68,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import games.strategy.engine.data.GamePlayer
 import games.strategy.engine.data.Territory
-import org.triplea.mobile.LocalGameSession
+import org.triplea.mobile.app.game.GameSession
 import org.triplea.mobile.app.render.ImageCache
 
 /** The edit mode tools; the territory ones wait for a tap on the map, the others open their dialog at once. */
@@ -134,7 +134,7 @@ fun EditModeChip(onClose: () -> Unit, modifier: Modifier) {
 
 /** The dialog of a territory tool for one territory; [onDone] gets the engine's error, null on success or cancel. */
 @Composable
-fun EditTerritoryDialog(tool: EditTool, territory: Territory, session: LocalGameSession, images: ImageCache?, onDone: (String?) -> Unit) {
+fun EditTerritoryDialog(tool: EditTool, territory: Territory, session: GameSession, images: ImageCache?, onDone: (String?) -> Unit) {
     when (tool) {
         EditTool.ADD_UNITS -> AddUnitsDialog(territory, session, images, onDone)
         EditTool.REMOVE_UNITS -> RemoveUnitsDialog(territory, session, images, onDone)
@@ -153,7 +153,7 @@ private fun CoroutineScope.edit(onDone: (String?) -> kotlin.Unit, call: () -> St
 private class AddData(val players: List<GamePlayer>, val sections: List<Pair<String, List<UnitType>>>, val current: GamePlayer?)
 
 @Composable
-private fun AddUnitsDialog(territory: Territory, session: LocalGameSession, images: ImageCache?, onDone: (String?) -> kotlin.Unit) {
+private fun AddUnitsDialog(territory: Territory, session: GameSession, images: ImageCache?, onDone: (String?) -> kotlin.Unit) {
     val data by produceState<AddData?>(null, session) {
         value = withContext(Dispatchers.Default) {
             val types = EditHelper.unitTypes(session)
@@ -229,7 +229,7 @@ private fun AddUnitsDialog(territory: Territory, session: LocalGameSession, imag
 }
 
 @Composable
-private fun RemoveUnitsDialog(territory: Territory, session: LocalGameSession, images: ImageCache?, onDone: (String?) -> kotlin.Unit) {
+private fun RemoveUnitsDialog(territory: Territory, session: GameSession, images: ImageCache?, onDone: (String?) -> kotlin.Unit) {
     val units by produceState<List<GameUnit>?>(null, session, territory) {
         value = withContext(Dispatchers.Default) { session.gameData.acquireReadLock().use { territory.unitCollection.toList() } }
     }
@@ -259,7 +259,7 @@ private fun RemoveUnitsDialog(territory: Territory, session: LocalGameSession, i
 }
 
 @Composable
-private fun ChangeOwnerDialog(territory: Territory, session: LocalGameSession, onDone: (String?) -> kotlin.Unit) {
+private fun ChangeOwnerDialog(territory: Territory, session: GameSession, onDone: (String?) -> kotlin.Unit) {
     val data by produceState<Pair<List<GamePlayer>, GamePlayer>?>(null, session, territory) {
         value = withContext(Dispatchers.Default) {
             EditHelper.playersWithNeutral(session, onlyIfNeutralUnits = false) to session.gameData.acquireReadLock().use { territory.owner }
@@ -293,7 +293,7 @@ private class DamageRow(val unit: GameUnit, val ownerName: String, val hitMax: I
 private class DamageData(val rows: List<DamageRow>, val bombingEnabled: Boolean)
 
 @Composable
-private fun UnitDamageDialog(territory: Territory, session: LocalGameSession, images: ImageCache?, onDone: (String?) -> kotlin.Unit) {
+private fun UnitDamageDialog(territory: Territory, session: GameSession, images: ImageCache?, onDone: (String?) -> kotlin.Unit) {
     val data by produceState<DamageData?>(null, session, territory) {
         value = withContext(Dispatchers.Default) {
             val bombingEnabled = EditHelper.bombingDamageEnabled(session)
@@ -358,7 +358,7 @@ private fun DamageStepper(label: String, value: Int, max: Int, onChange: (Int) -
 
 /** The dialog of a player tool (PUs, techs, politics); [onDone] gets the engine's error, null on success or cancel. */
 @Composable
-fun EditPlayerDialog(tool: EditTool, session: LocalGameSession, initialPlayer: GamePlayer, images: ImageCache?, onDone: (String?) -> kotlin.Unit) {
+fun EditPlayerDialog(tool: EditTool, session: GameSession, initialPlayer: GamePlayer, images: ImageCache?, onDone: (String?) -> kotlin.Unit) {
     val players by produceState<List<GamePlayer>?>(null, session) {
         value = withContext(Dispatchers.Default) { EditHelper.players(session) }
     }
@@ -372,7 +372,7 @@ fun EditPlayerDialog(tool: EditTool, session: LocalGameSession, initialPlayer: G
 }
 
 @Composable
-private fun ResourcesDialog(players: List<GamePlayer>, initial: GamePlayer, session: LocalGameSession, onDone: (String?) -> kotlin.Unit) {
+private fun ResourcesDialog(players: List<GamePlayer>, initial: GamePlayer, session: GameSession, onDone: (String?) -> kotlin.Unit) {
     var selected by remember { mutableIntStateOf(players.indexOf(initial).coerceAtLeast(0)) }
     val player = players[selected]
     // the amounts of every nation at once: a tab switch then shows its rows at once, without the
@@ -400,7 +400,7 @@ private fun ResourcesDialog(players: List<GamePlayer>, initial: GamePlayer, sess
         buttons = {
             ConfirmButton(enabled = !busy && changed.isNotEmpty()) {
                 busy = true
-                scope.edit(onDone) { EditHelper.inOrder(changed.map { (p, name, total) -> { EditHelper.changeResource(session, p, name, total) } }) }
+                scope.edit(onDone) { EditHelper.changeResources(session, changed) }
             }
         },
     ) {
@@ -435,7 +435,7 @@ private fun ResourcesDialog(players: List<GamePlayer>, initial: GamePlayer, sess
 private class TechData(val owned: List<TechAdvance>, val available: List<TechAdvance>)
 
 @Composable
-private fun TechsDialog(players: List<GamePlayer>, initial: GamePlayer, session: LocalGameSession, onDone: (String?) -> kotlin.Unit) {
+private fun TechsDialog(players: List<GamePlayer>, initial: GamePlayer, session: GameSession, onDone: (String?) -> kotlin.Unit) {
     var selected by remember { mutableIntStateOf(players.indexOf(initial).coerceAtLeast(0)) }
     val player = players[selected]
     // the techs of every nation at once (no empty list on a tab switch) and the ticks on them,
@@ -464,7 +464,7 @@ private fun TechsDialog(players: List<GamePlayer>, initial: GamePlayer, session:
         buttons = {
             ConfirmButton(enabled = !busy && changes.isNotEmpty()) {
                 busy = true
-                scope.edit(onDone) { EditHelper.inOrder(changes.map { (p, add, remove) -> { EditHelper.changeTechs(session, p, add, remove) } }) }
+                scope.edit(onDone) { EditHelper.changeTechs(session, changes) }
             }
         },
     ) {
@@ -496,7 +496,7 @@ private class PoliticsData(
 
 /** The Diplomacy matrix of the game info, with tappable cells: a tap opens the choice for that pair. */
 @Composable
-private fun PoliticsDialog(players: List<GamePlayer>, session: LocalGameSession, images: ImageCache?, onDone: (String?) -> kotlin.Unit) {
+private fun PoliticsDialog(players: List<GamePlayer>, session: GameSession, images: ImageCache?, onDone: (String?) -> kotlin.Unit) {
     val data by produceState<PoliticsData?>(null, session) {
         value = withContext(Dispatchers.Default) {
             val pairs = players.flatMapIndexed { i, a -> players.drop(i + 1).map { b -> a to b } }
@@ -526,7 +526,7 @@ private fun PoliticsDialog(players: List<GamePlayer>, session: LocalGameSession,
         buttons = {
             ConfirmButton(enabled = !busy && changes.isNotEmpty()) {
                 busy = true
-                scope.edit(onDone) { EditHelper.changeRelationships(session, changes.map { org.triplea.util.Triple.of(it.first, it.second, chosen.getValue(it)) }) }
+                scope.edit(onDone) { EditHelper.changeRelationships(session, changes.map { Triple(it.first, it.second, chosen.getValue(it)) }) }
             }
         },
     ) {

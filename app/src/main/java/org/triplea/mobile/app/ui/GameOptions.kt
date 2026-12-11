@@ -65,13 +65,17 @@ fun GameOptionsScreen(data: GameData, onBack: () -> Unit) {
     }
 }
 
-/** The options of [data]; [readOnly] shows them without controls (the lobby: only the host changes them). */
+/**
+ * The options of [data]; [readOnly] shows them without controls (the lobby: only the host changes them).
+ * [header] scrolls along above them.
+ */
 @Composable
 fun GameOptionsList(
     data: GameData,
     readOnly: Boolean,
     modifier: Modifier = Modifier,
     hint: String? = if (readOnly) null else "The rules of this game as the desktop client offers them. The map's defaults are set; changes apply to the new game only.",
+    header: (@Composable () -> Unit)? = null,
 ) {
     // A map that declares an option twice (Suez Crisis, NWO Eastern Front) lists it twice; the LazyColumn keys must be unique.
     val properties = remember(data) { data.properties.editableProperties.distinct() }
@@ -79,6 +83,7 @@ fun GameOptionsList(
     val others = remember(properties) { properties.filterNot { it.name.endsWith(" bid", ignoreCase = true) } }
     run {
         LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {
+            if (header != null) item { header() }
             if (hint != null) item {
                 Text(
                     hint,

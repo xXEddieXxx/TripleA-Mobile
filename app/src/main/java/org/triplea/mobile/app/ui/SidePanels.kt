@@ -44,7 +44,10 @@ import androidx.compose.ui.layout.ContentScale
 import kotlinx.coroutines.launch
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
+import games.strategy.triplea.Constants
 import androidx.compose.material3.TextButton
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
@@ -65,7 +68,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -74,6 +80,7 @@ import games.strategy.engine.data.Territory
 import games.strategy.engine.data.Unit
 import org.triplea.mobile.app.game.BattleState
 import org.triplea.mobile.app.game.EffectMarker
+import org.triplea.mobile.app.game.RESOURCE_SEPARATOR
 import org.triplea.mobile.app.game.GameStatus
 import org.triplea.mobile.app.game.HistoryBlock
 import org.triplea.mobile.app.game.ObjectiveLine
@@ -100,26 +107,46 @@ internal fun isStrip(image: Bitmap) = image.width > image.height * 2
 
 /**
  * Terrain and weather effects of a territory with what they do, as the desktop's territory panel shows them: an icon
- * beside the text, a strip (see [isStrip]) above it at full width.
+ * beside the text, a strip (see [isStrip]) above it at full width. With [foldRules] the rules are folded where a strip
+ * already tells them or where they are long, so they do not push the units off the panel: a tap on the name opens them.
  */
 @Composable
-internal fun TerritoryEffects(effects: List<EffectMarker>, images: ImageCache, iconSize: Dp) {
+internal fun TerritoryEffects(effects: List<EffectMarker>, images: ImageCache, iconSize: Dp, foldRules: Boolean = false) {
     effects.forEach { effect ->
         val image = rememberEffectImage(effect, images)
         val strip = image != null && isStrip(image)
+        // a strip tells the rules itself, and a long list (60 unit names on Battle for Arda) buries the units below it
+        val foldable = foldRules && effect.summary.isNotBlank() && (strip || effect.summary.length > 150)
+        var open by rememberSaveable(effect.name) { mutableStateOf(false) }
         Column(Modifier.padding(top = 4.dp)) {
             if (image != null && strip) {
                 Image(image.asImageBitmap(), contentDescription = effect.name, contentScale = ContentScale.FillWidth, modifier = Modifier.widthIn(max = 480.dp).fillMaxWidth())
             }
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            // the icon stays at the name when the rules below it run over many lines
+            Row(verticalAlignment = Alignment.Top) {
                 if (image != null && !strip) {
                     Image(image.asImageBitmap(), contentDescription = effect.name, modifier = Modifier.size(iconSize))
                     Spacer(Modifier.width(8.dp))
                 }
                 Column {
-                    Text(effect.name, style = MaterialTheme.typography.labelLarge)
-                    if (effect.summary.isNotBlank()) {
-                        Text(effect.summary, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = if (foldable) Modifier.clickable(onClickLabel = if (open) "hide the rules" else "show the rules") { open = !open } else Modifier,
+                    ) {
+                        Text(effect.name, style = MaterialTheme.typography.labelLarge)
+                        if (foldable) Icon(if (open) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, contentDescription = null, modifier = Modifier.size(18.dp))
+                    }
+                    // one block a rule ("Attack +1: infantry, artillery"): its name as a heading, the units below it
+                    if (!foldable || open) effect.summary.lines().filter { it.isNotBlank() }.forEach { rule ->
+                        Text(
+                            buildAnnotatedString {
+                                withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)) { append(rule.substringBefore(": ")) }
+                                if (": " in rule) append("\n" + displayName(rule.substringAfter(": ")))
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 2.dp),
+                        )
                     }
                 }
             }
@@ -136,7 +163,7 @@ internal fun TerritoryDetails(territory: TerritorySnapshot?, images: ImageCache)
                 if (territory.isWater) territory.name else "${territory.name} (${territory.ownerName})",
                 style = MaterialTheme.typography.labelLarge,
             )
-            TerritoryEffects(territory.effects, images, iconSize = 24.dp)
+            TerritoryEffects(territory.effects, images, iconSize = 24.dp, foldRules = true)
             if (territory.stacks.isEmpty()) {
                 Text("No units", style = MaterialTheme.typography.bodySmall)
             } else {
@@ -867,6 +894,11 @@ internal fun PlayerHeader(
             listOf("flags/${status.playerName}.png", "flags/${status.playerName}_small.png", "flags/${status.playerName}_large.png"),
         )
     }
+    // maps with many resources (13 on Feudal Japan Warlords) would fill the header: the PUs stay, the rest is a tap away (#103)
+    val resources = remember(resourceLine) { resourceLine.split(RESOURCE_SEPARATOR).filter { it.isNotBlank() } }
+    val folded = resources.size > 3
+    // the string below starts with the no-break space resourceSummary puts between an amount and its name
+    val line = if (folded) resources.filter { it.endsWith(" " + Constants.PUS) }.joinToString(RESOURCE_SEPARATOR) else resourceLine
     Row(verticalAlignment = Alignment.CenterVertically) {
         if (playerColor != null) {
             Box(Modifier.width(5.dp).height(if (large) 36.dp else 30.dp).background(playerColor, MaterialTheme.shapes.extraSmall))
@@ -893,14 +925,16 @@ internal fun PlayerHeader(
                     if (status.round > 0) {
                         // the resources ride along, as on desktop's resource bar: maps with many (mana, diplomacy, ...) wrap
                         Text(
-                            listOf("Round ${status.round}", resourceLine).filter { it.isNotBlank() }.joinToString(separator),
+                            listOf("Round ${status.round}", line).filter { it.isNotBlank() }.joinToString(separator),
                             style = MaterialTheme.typography.labelMedium,
                             color = androidx.compose.material3.LocalContentColor.current.copy(alpha = 0.75f),
                             maxLines = 3,
                             overflow = TextOverflow.Ellipsis,
                             onTextLayout = { onWrap?.invoke((it.getLineBottom(it.lineCount - 1) - it.getLineBottom(0)).toInt()) },
+                            modifier = Modifier.weight(1f, fill = false),
                         )
                     }
+                    if (folded) AllResources(status.playerName, resources)
                 }
             } else Row(verticalAlignment = Alignment.CenterVertically) {
                 if (status.stepName.isNotBlank()) {
@@ -915,9 +949,27 @@ internal fun PlayerHeader(
                 )
             }
             // a line of its own that may wrap: maps with oil, fuel, ... list several resources
-            if (!compact && resourceLine.isNotBlank()) {
-                Text(resourceLine, style = if (large) MaterialTheme.typography.bodySmall else MaterialTheme.typography.labelMedium)
+            if (!compact && (line.isNotBlank() || folded)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (line.isNotBlank()) Text(line, style = if (large) MaterialTheme.typography.bodySmall else MaterialTheme.typography.labelMedium)
+                    if (folded) AllResources(status.playerName, resources)
+                }
             }
+        }
+    }
+}
+
+/** The mark in the header of a map with many resources: a tap lists them all, one a line. */
+@Composable
+private fun AllResources(player: String, resources: List<String>) {
+    var open by remember { mutableStateOf(false) }
+    Row(Modifier.clickable(onClickLabel = "show all resources") { open = true }, verticalAlignment = Alignment.CenterVertically) {
+        Icon(Icons.Outlined.Info, contentDescription = null, modifier = Modifier.size(16.dp))
+        Text("Resources", style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(start = 4.dp))
+    }
+    if (open) {
+        AppDialog(title = "Resources of $player", onDismiss = { open = false }, buttons = { Button(onClick = { open = false }) { Text("OK") } }) {
+            Text(resources.joinToString("\n"), style = MaterialTheme.typography.bodyLarge, modifier = Modifier.verticalScroll(rememberScrollState()))
         }
     }
 }

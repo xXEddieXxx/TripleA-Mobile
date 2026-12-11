@@ -12,100 +12,56 @@ import games.strategy.triplea.delegate.Matches
 import games.strategy.triplea.delegate.TechAdvance
 import games.strategy.triplea.delegate.TechTracker
 import games.strategy.triplea.delegate.TechnologyDelegate
-import games.strategy.triplea.delegate.remote.IEditDelegate
-import org.triplea.java.collections.IntegerMap
-import org.triplea.mobile.LocalGameSession
-import org.triplea.util.Triple
+import org.triplea.mobile.app.online.OnlineSession
+import org.triplea.mobile.protocol.EditDto
 
-/** The engine's edit delegate (desktop "edit mode"): the calls and the queries the edit dialogs need. */
+/**
+ * The engine's edit delegate (desktop "edit mode"): the changes, which the session applies on this device or sends to
+ * the server (null: done or sent, else the error), and the queries the edit dialogs need.
+ */
 object EditHelper {
 
-    /** True where the map is free for edits; false for battles, tech rolls and every confirm question. */
-    fun editAllowed(pending: UiRequest<*>?): Boolean = when (pending) {
-        is MoveRequest, is PlaceRequest, is EndTurnRequest,
-        is PurchaseRequest, is PoliticsRequest, is UserActionRequest -> true
+    /**
+     * True where the map is free for edits; false for battles, tech rolls and every confirm question. Online only a
+     * move or placement question can carry an edit to the server.
+     */
+    fun editAllowed(session: GameSession, pending: UiRequest<*>?): Boolean = when (pending) {
+        is MoveRequest, is PlaceRequest -> true
+        is EndTurnRequest, is PurchaseRequest, is PoliticsRequest, is UserActionRequest -> session !is OnlineSession
         else -> false
     }
 
-    fun isEditMode(session: LocalGameSession): Boolean =
+    fun isEditMode(session: GameSession): Boolean =
         session.gameData.acquireReadLock().use { EditDelegate.getEditMode(session.gameData.properties) }
 
-    fun setEditMode(session: LocalGameSession, on: Boolean) {
-        session.getRemoteDelegate("edit", IEditDelegate::class.java).setEditMode(on)
-    }
+    fun addUnits(session: GameSession, territory: Territory, owner: GamePlayer, counts: Map<UnitType, Int>): String? =
+        session.edit(listOf(EditDto.AddUnits(territory.name, owner.name, counts.mapKeys { it.key.name })))
 
-    /** Runs engine edit calls; the first error string (or thrown message) wins, null means success. */
-    private fun edit(session: LocalGameSession, block: (IEditDelegate) -> String?): String? = runCatching {
-        block(session.getRemoteDelegate("edit", IEditDelegate::class.java))
-    }.getOrElse { it.message ?: it.toString() }
+    fun removeUnits(session: GameSession, territory: Territory, units: Collection<Unit>): String? =
+        session.edit(listOf(EditDto.RemoveUnits(territory.name, units.map { it.id.toString() })))
 
-    fun addUnits(
-        session: LocalGameSession,
-        territory: Territory,
-        owner: GamePlayer,
-        counts: Map<UnitType, Int>,
-    ): String? = edit(session) { delegate ->
-        val units = counts.flatMap { (type, count) -> type.create(count, owner) }
-        delegate.addUnits(territory, units)
-    }
+    fun changeOwner(session: GameSession, territory: Territory, owner: GamePlayer): String? =
+        session.edit(listOf(EditDto.Owner(territory.name, owner.name)))
 
-    fun removeUnits(session: LocalGameSession, territory: Territory, units: Collection<Unit>): String? =
-        edit(session) { it.removeUnits(territory, units) }
+    fun changeDamage(session: GameSession, territory: Territory, hit: Map<Unit, Int>, bombing: Map<Unit, Int>): String? =
+        session.edit(listOf(EditDto.Damage(territory.name, hit.mapKeys { it.key.id.toString() }, bombing.mapKeys { it.key.id.toString() })))
 
-    fun changeOwner(session: LocalGameSession, territory: Territory, owner: GamePlayer): String? =
-        edit(session) { it.changeTerritoryOwner(territory, owner) }
+    /** Each player's new total of a resource. */
+    fun changeResources(session: GameSession, changes: List<Triple<GamePlayer, String, Int>>): String? =
+        session.edit(changes.map { (player, resource, total) -> EditDto.Resource(player.name, resource, total) })
 
-    fun changeDamage(
-        session: LocalGameSession,
-        territory: Territory,
-        hit: Map<Unit, Int>,
-        bombing: Map<Unit, Int>,
-    ): String? = edit(session) { delegate ->
-        // the engine rejects a map with units of several owners, so one call per owner
-        hit.entries.groupBy { it.key.owner }.values.firstNotNullOfOrNull { group ->
-            delegate.changeUnitHitDamage(IntegerMap(group.associate { it.key to it.value }), territory)
-        } ?: bombing.entries.groupBy { it.key.owner }.values.firstNotNullOfOrNull { group ->
-            delegate.changeUnitBombingDamage(IntegerMap(group.associate { it.key to it.value }), territory)
-        }
-    }
+    /** Per player the techs to add and to remove. */
+    fun changeTechs(session: GameSession, changes: List<Triple<GamePlayer, Collection<TechAdvance>, Collection<TechAdvance>>>): String? =
+        session.edit(changes.map { (player, add, remove) -> EditDto.Techs(player.name, add.map { it.name }, remove.map { it.name }) })
 
-    fun changeResource(session: LocalGameSession, player: GamePlayer, resource: String, newTotal: Int): String? =
-        edit(session) { it.changeResource(player, resource, newTotal) }
+    fun changeRelationships(session: GameSession, changes: List<Triple<GamePlayer, GamePlayer, RelationshipType>>): String? =
+        session.edit(changes.map { (a, b, type) -> EditDto.Relationship(a.name, b.name, type.name) })
 
-    private const val PARTIAL = "Some changes were applied. "
-
-    /** Runs the calls in order and stops at the first error; one that follows an applied call says so. */
-    fun inOrder(calls: List<() -> String?>): String? {
-        calls.forEachIndexed { i, call ->
-            val error = call() ?: return@forEachIndexed
-            return if (i > 0 && !error.startsWith(PARTIAL)) PARTIAL + error else error
-        }
-        return null
-    }
-
-    fun changeTechs(
-        session: LocalGameSession,
-        player: GamePlayer,
-        add: Collection<TechAdvance>,
-        remove: Collection<TechAdvance>,
-    ): String? = edit(session) { delegate ->
-        val addError = if (add.isNotEmpty()) delegate.addTechAdvance(player, add) else null
-        if (addError != null) addError else {
-            val removeError = if (remove.isNotEmpty()) delegate.removeTechAdvance(player, remove) else null
-            if (removeError != null && add.isNotEmpty()) PARTIAL + removeError else removeError
-        }
-    }
-
-    fun changeRelationships(
-        session: LocalGameSession,
-        changes: List<Triple<GamePlayer, GamePlayer, RelationshipType>>,
-    ): String? = edit(session) { it.changePoliticalRelationships(changes) }
-
-    fun players(session: LocalGameSession): List<GamePlayer> =
+    fun players(session: GameSession): List<GamePlayer> =
         session.gameData.acquireReadLock().use { session.gameData.playerList.players.toList() }
 
     /** The nations plus Neutral (the null player): always for a new territory owner, for added units only when neutral units exist, as on desktop. */
-    fun playersWithNeutral(session: LocalGameSession, onlyIfNeutralUnits: Boolean): List<GamePlayer> =
+    fun playersWithNeutral(session: GameSession, onlyIfNeutralUnits: Boolean): List<GamePlayer> =
         session.gameData.acquireReadLock().use {
             val data = session.gameData
             val neutral = data.playerList.nullPlayer
@@ -113,23 +69,23 @@ object EditHelper {
             data.playerList.players.toList() + listOfNotNull(neutral.takeIf { offer })
         }
 
-    fun unitTypes(session: LocalGameSession): List<UnitType> =
+    fun unitTypes(session: GameSession): List<UnitType> =
         session.gameData.acquireReadLock().use { session.gameData.unitTypeList.allUnitTypes.toList() }
 
-    fun resources(session: LocalGameSession): List<Resource> =
+    fun resources(session: GameSession): List<Resource> =
         session.gameData.acquireReadLock().use { session.gameData.resourceList.resources.toList() }
 
-    fun techEnabled(session: LocalGameSession): Boolean =
+    fun techEnabled(session: GameSession): Boolean =
         session.gameData.acquireReadLock().use { Properties.getTechDevelopment(session.gameData.properties) }
 
     /** Techs the player may still get, as the desktop "Add Technology" lists them. */
-    fun availableTechs(session: LocalGameSession, player: GamePlayer): List<TechAdvance> =
+    fun availableTechs(session: GameSession, player: GamePlayer): List<TechAdvance> =
         session.gameData.acquireReadLock().use {
             TechnologyDelegate.getAvailableTechs(player, session.gameData.technologyFrontier).toList()
         }
 
     /** Techs the player owns, including the two that cannot be removed (see [canRemoveTech]). */
-    fun ownedTechs(session: LocalGameSession, player: GamePlayer): List<TechAdvance> =
+    fun ownedTechs(session: GameSession, player: GamePlayer): List<TechAdvance> =
         session.gameData.acquireReadLock().use {
             TechTracker.getCurrentTechAdvances(player, session.gameData.technologyFrontier).toList()
         }
@@ -139,11 +95,11 @@ object EditHelper {
         tech.property != TechAdvance.TECH_PROPERTY_IMPROVED_SHIPYARDS &&
             tech.property != TechAdvance.TECH_PROPERTY_INDUSTRIAL_TECHNOLOGY
 
-    fun bombingDamageEnabled(session: LocalGameSession): Boolean = session.gameData.acquireReadLock().use {
+    fun bombingDamageEnabled(session: GameSession): Boolean = session.gameData.acquireReadLock().use {
         Properties.getDamageFromBombingDoneToUnitsInsteadOfTerritories(session.gameData.properties)
     }
 
-    fun damageableUnits(session: LocalGameSession, territory: Territory): List<Unit> =
+    fun damageableUnits(session: GameSession, territory: Territory): List<Unit> =
         session.gameData.acquireReadLock().use {
             val bombing = Properties.getDamageFromBombingDoneToUnitsInsteadOfTerritories(session.gameData.properties)
             territory.unitCollection.filter {
@@ -151,13 +107,13 @@ object EditHelper {
             }
         }
 
-    fun relationshipTypes(session: LocalGameSession): List<RelationshipType> =
+    fun relationshipTypes(session: GameSession): List<RelationshipType> =
         session.gameData.acquireReadLock().use {
             val list = session.gameData.relationshipTypeList
             // as the desktop political overview: the internal null and self relations are not choices
             list.allRelationshipTypes.filter { it != list.nullRelation && it != list.selfRelation }
         }
 
-    fun relationship(session: LocalGameSession, a: GamePlayer, b: GamePlayer): RelationshipType =
+    fun relationship(session: GameSession, a: GamePlayer, b: GamePlayer): RelationshipType =
         session.gameData.acquireReadLock().use { session.gameData.relationshipTracker.getRelationshipType(a, b) }
 }

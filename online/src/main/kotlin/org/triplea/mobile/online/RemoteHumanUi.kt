@@ -3,6 +3,7 @@ package org.triplea.mobile.online
 import games.strategy.engine.data.DefaultAttachment
 import games.strategy.engine.data.GameData
 import games.strategy.engine.data.GamePlayer
+import games.strategy.engine.data.GameStep
 import games.strategy.engine.data.MoveDescription
 import games.strategy.engine.data.ProductionRule
 import games.strategy.engine.data.RepairRule
@@ -18,6 +19,7 @@ import games.strategy.triplea.attachments.PoliticalActionAttachment
 import games.strategy.triplea.attachments.TechAbilityAttachment
 import games.strategy.triplea.attachments.UserActionAttachment
 import games.strategy.triplea.delegate.DiceRoll
+import games.strategy.triplea.delegate.EditDelegate
 import games.strategy.triplea.delegate.TechTracker
 import games.strategy.triplea.delegate.TechnologyDelegate
 import games.strategy.triplea.delegate.battle.IBattle.BattleType
@@ -40,6 +42,7 @@ import kotlin.math.ceil
 import org.triplea.java.collections.IntegerMap
 import org.triplea.mobile.HumanPlayerUi
 import org.triplea.mobile.protocol.Ask
+import org.triplea.mobile.protocol.EditDto
 import org.triplea.mobile.protocol.Note
 import org.triplea.mobile.protocol.Reply
 import org.triplea.mobile.protocol.ScrambleOptionDto
@@ -47,6 +50,9 @@ import org.triplea.util.Tuple
 
 /** No legitimate purchase, repair or tech amount comes near it; bigger ones only stall or overflow the engine. */
 private const val MAX_AMOUNT = 10_000
+
+/** One edit dialog sends a handful; more only keeps the game thread busy. */
+private const val MAX_EDITS = 200
 
 /**
  * The host side of one human seat played on another device. Every engine question becomes an
@@ -62,6 +68,13 @@ class RemoteHumanUi(
     private val delegates: DelegateAccess,
 ) : HumanPlayerUi {
     private val names = Names(data)
+
+    /**
+     * The round and step the other players accepted edit mode for. A save taken in edit mode resumes in that step:
+     * edit mode ends with its step, so its player was the one they accepted.
+     */
+    private var consented: Pair<Int, GameStep>? =
+        (data.sequence.round to data.sequence.step).takeIf { EditDelegate.getEditMode(data.properties) && it.second.playerId?.name == seat }
     private val random = SecureRandom()
 
     private fun <T> askUntilValid(question: Ask, decode: (Reply) -> T): T = askUntilValidAnswer(question, decode).second
@@ -89,28 +102,56 @@ class RemoteHumanUi(
 
         data class Undo(val index: Int) : PhaseAction<Nothing>
 
+        data class EditMode(val on: Boolean) : PhaseAction<Nothing>
+
+        data class Edit(val edits: List<EditDto>) : PhaseAction<Nothing>
+
         data class Act<T>(val value: T) : PhaseAction<T>
     }
 
     /** A move or placement phase question: an action, an undo (the question follows again) or the end. */
     private fun <T : Any> phase(question: Ask, decode: (Reply) -> T): Optional<T> {
         while (true) {
+            // edit mode left on by another phase (its player resigned mid-edit): nobody accepted it for this one
+            if (EditDelegate.getEditMode(data.properties) && consented != (data.sequence.round to data.sequence.step)) delegates.edit().setEditMode(false)
             val (questionId, action) = askUntilValidAnswer(question) { reply ->
                 when (reply) {
                     Reply.Done -> PhaseAction.Finish
                     is Reply.Undo ->
                         if (reply.index < 0) invalid("undo index must not be negative: ${reply.index}") else PhaseAction.Undo(reply.index)
+                    is Reply.EditMode -> PhaseAction.EditMode(reply.on)
+                    is Reply.Edit -> if (reply.edits.size > MAX_EDITS) invalid("at most $MAX_EDITS edits at once") else PhaseAction.Edit(reply.edits)
                     else -> PhaseAction.Act(decode(reply))
                 }
             }
             when (action) {
-                PhaseAction.Finish -> return Optional.empty()
+                PhaseAction.Finish -> {
+                    // edit mode ends with the phase it was accepted for: battles in edit mode kill nothing, and the next player did not ask for it
+                    if (EditDelegate.getEditMode(data.properties)) delegates.edit().setEditMode(false)
+                    return Optional.empty()
+                }
                 // a failed undo changed nothing: rejected, so the re-ask takes no new save
                 is PhaseAction.Undo ->
                     (delegates.current() as IAbstractMoveDelegate<*>).undoMove(action.index)?.let { link.reject(questionId, it) }
+                // an edit that failed may have changed something before: told as a note, so the re-ask takes a new save
+                is PhaseAction.EditMode -> editMode(action.on)?.let { link.notify(seat, Note.Error(it)) }
+                is PhaseAction.Edit -> Edits.apply(delegates.edit(), data, action.edits)?.let { link.notify(seat, Note.Error(it)) }
                 is PhaseAction.Act -> return Optional.of(action.value)
             }
         }
+    }
+
+    /**
+     * Edit mode on needs the other players' consent (the link asks them) once per phase: a Done the engine takes back
+     * (aircraft that cannot land) switched it off and must not ask them again. Off, or on again, needs none. Null: done.
+     */
+    private fun editMode(on: Boolean): String? {
+        val step = data.sequence.round to data.sequence.step
+        if (on && !EditDelegate.getEditMode(data.properties) && consented != step) {
+            link.editConsent(seat)?.let { return it }
+            consented = step
+        }
+        return runCatching { delegates.edit().setEditMode(on) }.exceptionOrNull()?.let { it.message ?: it.toString() }
     }
 
     override fun startPhase(player: GamePlayer, stepName: String) = link.notify(seat, Note.PhaseStarted(player.name, stepName))
@@ -299,6 +340,13 @@ class RemoteHumanUi(
 
     override fun chooseBattle(player: GamePlayer, battles: BattleListing): Optional<FightBattleDetails> {
         val offered = battles.battlesMap
+        // a battle is under way (the engine was loaded again in the middle of it): the engine lets only that one go
+        // on, and asking for it here would replace the battle's own open question, e.g. the defender's losses
+        data.battleDelegate.currentBattle?.takeIf { it.territory in offered[it.battleType].orEmpty() }?.let { battle ->
+            return Optional.of(
+                FightBattleDetails.builder().where(battle.territory).bombingRaid(battle.battleType.isBombingRun).battleType(battle.battleType).build(),
+            )
+        }
         val question = Ask.Battle(player.name, offered.entries.associate { (type, places) -> type.name to places.names() })
         // the engine only asks while battles are left, so "done" is not an answer here
         return Optional.of(

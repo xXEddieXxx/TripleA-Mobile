@@ -23,6 +23,14 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.DirectionsRun
 import androidx.compose.material.icons.filled.FlightTakeoff
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material3.IconButton
+import androidx.compose.runtime.produceState
+import games.strategy.engine.data.GameData
+import games.strategy.engine.data.GamePlayer
+import games.strategy.engine.data.UnitType
+import games.strategy.triplea.util.TuvCostsCalculator
 import androidx.compose.material.icons.filled.Handshake
 import androidx.compose.material.icons.filled.PersonRemove
 import androidx.compose.material.icons.filled.Shield
@@ -60,14 +68,16 @@ import org.triplea.mobile.protocol.GameInfoDto
 import org.triplea.mobile.protocol.StandingOrdersDto
 
 /**
- * The server's info on [session]'s game (seats, who waits since when), fetched again after a new step, when [reload]
+ * The server's info on [session]'s game (seats, who waits since when), fetched again after a new step, after a change
+ * of the game (in a battle the server may now wait for the defender, with no step in between), when [reload]
  * changes (after a take-over) and every 10 minutes while somebody waits (a take-over entry may come due).
  */
 @Composable
 internal fun rememberGameInfo(session: OnlineSession, reload: Int = 0): GameInfoDto? {
     val status by GameController.status.collectAsState()
+    val dataVersion by GameController.dataVersion.collectAsState()
     var info by remember(session) { mutableStateOf<GameInfoDto?>(null) }
-    LaunchedEffect(session, status, reload) {
+    LaunchedEffect(session, status, dataVersion, reload) {
         // a burst of changes (an AI turn) fetches once; the first fetch at once
         if (info != null) delay(INFO_DEBOUNCE_MS)
         withContext(Dispatchers.IO) { runCatching { session.api.game(session.gameId) } }.onSuccess { info = it }
@@ -103,12 +113,53 @@ private fun OrderRow(icon: ImageVector, title: String, options: List<Pair<String
 }
 
 /**
+ * The unit types [nations] can lose in [data], each with a nation that has it (for the icon): what they can buy and
+ * what they own on the map, without infrastructure, cheapest first.
+ */
+private fun casualtyTypes(data: GameData, nations: List<String>): List<Pair<UnitType, GamePlayer>> = data.acquireReadLock().use {
+    val owners = LinkedHashMap<UnitType, GamePlayer>()
+    val players = nations.mapNotNull { data.playerList.getPlayerId(it) }
+    players.forEach { player ->
+        player.productionFrontier?.rules?.forEach { rule -> rule.results.keySet().filterIsInstance<UnitType>().forEach { owners.putIfAbsent(it, player) } }
+    }
+    data.map.territories.forEach { territory -> territory.units.forEach { if (it.owner in players) owners.putIfAbsent(it.type, it.owner) } }
+    val costs = TuvCostsCalculator()
+    owners.entries.filterNot { it.key.unitAttachment.isInfrastructure }
+        .sortedBy { (type, owner) -> costs.getCostsForTuv(owner).getInt(type) }
+        .map { it.key to it.value }
+}
+
+/** The custom casualty order: every unit type of the player's nations, the first dies first; the arrows move a type. */
+@Composable
+private fun CasualtyOrderList(types: List<Pair<UnitType, GamePlayer>>, order: List<String>, images: ImageCache?, onChange: (List<String>) -> kotlin.Unit) {
+    val byName = types.associateBy { it.first.name }
+    // the stored order first, then the types it does not name yet (new in the game), as the server does
+    val names = order.filter { it in byName } + byName.keys.filterNot { it in order }
+    fun move(from: Int, to: Int) = onChange(names.toMutableList().apply { add(to, removeAt(from)) })
+    Text("First in the list dies first.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
+    names.forEachIndexed { index, name ->
+        val (type, owner) = byName.getValue(name)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("${index + 1}.", style = MaterialTheme.typography.labelLarge, modifier = Modifier.width(28.dp))
+            UnitIcon(images, type, owner, size = 30)
+            Text(displayName(name), modifier = Modifier.weight(1f).padding(horizontal = 8.dp), maxLines = 1)
+            IconButton(enabled = index > 0, onClick = { move(index, index - 1) }) { Icon(Icons.Filled.KeyboardArrowUp, contentDescription = "$name dies earlier") }
+            IconButton(enabled = index < names.lastIndex, onClick = { move(index, index + 1) }) { Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "$name dies later") }
+        }
+    }
+}
+
+/**
  * The player's standing orders and defender mode in [session]'s game, loaded from and saved to the server. [autoCasualties]:
- * the game's lobby option, which answers the casualty choices out of turn whatever the mode.
+ * the game's lobby option, which answers the casualty choices out of turn whatever the mode. [nations]: the player's,
+ * whose unit types the custom casualty order lists.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun StandingOrdersSheet(session: OnlineSession, autoCasualties: Boolean, onDismiss: () -> kotlin.Unit) {
+internal fun StandingOrdersSheet(session: OnlineSession, autoCasualties: Boolean, nations: List<String>, images: ImageCache?, onDismiss: () -> kotlin.Unit) {
+    val types by produceState(emptyList<Pair<UnitType, GamePlayer>>(), session, nations) {
+        value = withContext(Dispatchers.Default) { runCatching { casualtyTypes(session.gameData, nations) }.getOrDefault(emptyList()) }
+    }
     var orders by remember { mutableStateOf<StandingOrdersDto?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
@@ -133,9 +184,14 @@ internal fun StandingOrdersSheet(session: OnlineSession, autoCasualties: Boolean
             OrderRow(Icons.Filled.Shield, "Defending", listOf("live" to "Always ask me", "hybrid" to "Ask me when online", "standing" to "Use my orders"), o.defenderMode) {
                 orders = o.copy(defenderMode = it ?: "hybrid")
             }
-            OrderRow(Icons.Filled.PersonRemove, "Casualties", listOf(null to "Default", "cheapest_first" to "Cheapest first", "aircraft_last" to "Aircraft last"), o.casualties) {
+            OrderRow(
+                Icons.Filled.PersonRemove, "Casualties",
+                listOf(null to "Default", "cheapest_first" to "Cheapest first", "weakest_first" to "Weakest first", "aircraft_last" to "Aircraft last", "custom" to "My order"),
+                o.casualties,
+            ) {
                 orders = o.copy(casualties = it)
             }
+            if (o.casualties == "custom") CasualtyOrderList(types, o.casualtyOrder, images) { orders = o.copy(casualtyOrder = it) }
             if (autoCasualties) {
                 Text(
                     "Casualties are picked automatically in this game, by your casualty order (cheapest first if none).",
@@ -155,7 +211,9 @@ internal fun StandingOrdersSheet(session: OnlineSession, autoCasualties: Boolean
                     scope.launch {
                         withContext(Dispatchers.IO) {
                             runCatching {
-                                session.api.setOrders(session.gameId, o)
+                                // "My order" untouched: the list as shown (cheapest first) is the order
+                                val custom = o.casualties == "custom" && o.casualtyOrder.isEmpty()
+                                session.api.setOrders(session.gameId, if (custom) o.copy(casualtyOrder = types.map { it.first.name }) else o)
                                 session.api.setDefenderMode(session.gameId, o.defenderMode)
                             }
                         }.onSuccess { onDismiss() }.onFailure { error = it.message ?: it.javaClass.simpleName }

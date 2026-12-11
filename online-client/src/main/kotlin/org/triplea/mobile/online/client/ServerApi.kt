@@ -1,6 +1,7 @@
 package org.triplea.mobile.online.client
 
 import java.io.IOException
+import java.net.UnknownHostException
 import java.util.concurrent.TimeUnit
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.builtins.ListSerializer
@@ -67,6 +68,25 @@ class ServerApi(baseUrl: String, private val tokens: TokenStore, internal val cl
 
     val webSocketUrl: String = base.newBuilder().addPathSegment("ws").build().toString().replaceFirst("http", "ws")
 
+    /**
+     * The client of the REST calls. Not reaching the server (no network, no answer for its name, a timeout) says so in
+     * plain words instead of the socket error with the server's address, which stays as the cause. The sockets use
+     * [client] and report their own state.
+     */
+    private val rest = client.newBuilder().addInterceptor { chain ->
+        try {
+            try {
+                chain.proceed(chain.request())
+            } catch (_: UnknownHostException) {
+                // nothing was sent yet: a name lookup that failed once (the network just changed) gets a second try
+                Thread.sleep(DNS_RETRY_MS)
+                chain.proceed(chain.request())
+            }
+        } catch (e: IOException) {
+            throw IOException(NO_CONNECTION, e)
+        }
+    }.build()
+
     /** When the current access token expires, epoch ms; unknown (0) for tokens read back from the store. */
     @Volatile private var expiresAt = 0L
 
@@ -76,7 +96,7 @@ class ServerApi(baseUrl: String, private val tokens: TokenStore, internal val cl
 
     /** Forgot password: mails a reset code to the confirmed address of username or e-mail [login]; the server answers the same for unknown accounts. */
     fun forgotPassword(login: String) {
-        client.newCall(post("/auth/forgot", ForgotPasswordRequest.serializer(), ForgotPasswordRequest(login)).build()).execute().use { checked(it) }
+        rest.newCall(post("/auth/forgot", ForgotPasswordRequest.serializer(), ForgotPasswordRequest(login)).build()).execute().use { checked(it) }
     }
 
     /** Sets [newPassword] with the mailed [code] and logs in; every other session of the account ends. */
@@ -358,13 +378,13 @@ class ServerApi(baseUrl: String, private val tokens: TokenStore, internal val cl
         authed({ ProtocolJson.json.decodeFromString(serializer, it.body.string()) }, request = request)
 
     private val slowClient by lazy {
-        client.newBuilder().readTimeout(DELETE_TIMEOUT_MINUTES, TimeUnit.MINUTES).callTimeout(DELETE_TIMEOUT_MINUTES, TimeUnit.MINUTES).build()
+        rest.newBuilder().readTimeout(DELETE_TIMEOUT_MINUTES, TimeUnit.MINUTES).callTimeout(DELETE_TIMEOUT_MINUTES, TimeUnit.MINUTES).build()
     }
 
     /** An authenticated call whose answer has no body (204). */
-    private fun done(http: OkHttpClient = client, request: () -> Request.Builder) = authed({ }, http, request)
+    private fun done(http: OkHttpClient = rest, request: () -> Request.Builder) = authed({ }, http, request)
 
-    private fun <T> authed(read: (Response) -> T, http: OkHttpClient = client, request: () -> Request.Builder): T {
+    private fun <T> authed(read: (Response) -> T, http: OkHttpClient = rest, request: () -> Request.Builder): T {
         val token = tokens.tokens?.accessToken ?: throw ServerException(401, LOG_IN_AGAIN)
         http.newCall(request().header("Authorization", "Bearer $token").build()).execute().use { response ->
             if (response.code != 401) return read(checked(response))
@@ -374,7 +394,7 @@ class ServerApi(baseUrl: String, private val tokens: TokenStore, internal val cl
     }
 
     private fun <T> call(request: Request.Builder, serializer: KSerializer<T>): T =
-        client.newCall(request.build()).execute().use { ProtocolJson.json.decodeFromString(serializer, checked(it).body.string()) }
+        rest.newCall(request.build()).execute().use { ProtocolJson.json.decodeFromString(serializer, checked(it).body.string()) }
 
     private fun boundedBytes(response: Response): ByteArray {
         if (response.body.contentLength() > MAX_SAVE_BYTES) throw IOException("save too large")
@@ -405,6 +425,7 @@ class ServerApi(baseUrl: String, private val tokens: TokenStore, internal val cl
         const val NO_SUCH_CODE = "No game with this code"
         const val MAX_SAVE_BYTES = 64L * 1024 * 1024
         const val DELETE_TIMEOUT_MINUTES = 3L
+        const val DNS_RETRY_MS = 1000L
         val JSON_TYPE = "application/json".toMediaType()
     }
 }

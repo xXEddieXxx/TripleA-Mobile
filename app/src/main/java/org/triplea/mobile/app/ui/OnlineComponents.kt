@@ -45,6 +45,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -161,7 +162,11 @@ internal fun StatusPill(text: String, icon: ImageVector?, modifier: Modifier = M
 
 /** An (i) button that shows [text] in a dialog: the explanation stays one tap away instead of on the screen. */
 @Composable
-internal fun InfoButton(title: String, text: String) {
+internal fun InfoButton(title: String, text: String) = InfoButton(title, AnnotatedString(text))
+
+/** [text] may carry headings: several things explained in one dialog. */
+@Composable
+internal fun InfoButton(title: String, text: AnnotatedString) {
     var open by remember { mutableStateOf(false) }
     IconButton(onClick = { open = true }) {
         Icon(Icons.Outlined.Info, contentDescription = "about $title", tint = MaterialTheme.colorScheme.onSurfaceVariant)
