@@ -1,5 +1,6 @@
 package org.triplea.mobile.app.online
 
+import org.triplea.mobile.protocol.EndOfferDto
 import org.triplea.mobile.protocol.GameInfoDto
 import org.triplea.mobile.protocol.LobbyUpdate
 
@@ -35,6 +36,17 @@ internal object LobbyLists {
         if (game.status == "lobby") game.seats.filter { it.username == me && it.invited }.map { it.nation } else emptyList()
 
     fun invites(game: GameInfoDto, me: String) = invitedSeats(game, me).isNotEmpty()
+
+    /** One line on an open offer to end a game by agreement (#105): who offers what. */
+    fun endOfferText(offer: EndOfferDto, me: String): String = when {
+        offer.by == me -> if (offer.draw) "You offered a draw" else "You asked to cancel the game"
+        offer.draw -> "${offer.by} offers a draw"
+        else -> "${offer.by} wants to cancel the game"
+    }
+
+    /** The open offer to end [game] that [me], still playing it, has not answered. */
+    fun endOfferToAnswer(game: GameInfoDto, me: String): EndOfferDto? =
+        game.endOffer?.takeIf { it.by != me && me !in it.accepted && game.seats.any { seat -> seat.username == me && !seat.resigned } }
 
     private fun GameInfoDto.holds(me: String) = seats.any { it.username == me }
 

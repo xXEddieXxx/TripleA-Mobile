@@ -187,6 +187,7 @@ import kotlinx.coroutines.sync.withLock
 import org.triplea.mobile.HistoryView
 import org.triplea.mobile.MobileEngine
 import org.triplea.mobile.app.AppSettings
+import org.triplea.mobile.app.online.LobbyLists
 import org.triplea.mobile.app.online.OnlineSession
 import org.triplea.mobile.app.online.Social
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -386,6 +387,11 @@ fun GameScreen(onQuit: () -> kotlin.Unit, onOpenForum: (GameThread) -> kotlin.Un
     var showOrders by remember { mutableStateOf(false) }
     var showGameSettings by remember { mutableStateOf(false) }
     var showResign by remember { mutableStateOf(false) }
+    /** The own offer to end the online game that waits for its confirmation: true a draw, false cancelling it. */
+    var endOffer by remember { mutableStateOf<Boolean?>(null) }
+    /** Another player's offer to end the game: its dialog was opened from the menu, or closed without an answer (the offer's expiry). */
+    var showEndOffer by remember { mutableStateOf(false) }
+    var endOfferPutOff by remember(session) { mutableStateOf<Long?>(null) }
     var reportGame by remember { mutableStateOf(false) }
     var reportedPlayer by remember { mutableStateOf<String?>(null) }
     val me = AppSettings.tokens.tokens?.username.orEmpty()
@@ -493,7 +499,7 @@ fun GameScreen(onQuit: () -> kotlin.Unit, onOpenForum: (GameThread) -> kotlin.Un
     var hiddenBattleId by remember(session) { mutableStateOf<UUID?>(null) }
     var phaseEndConfirm by remember(session) { mutableStateOf<PhaseEndConfirm?>(null) }
     /** Ending combat move in edit mode: the end of the phase, waiting behind the edit-mode battle warning. */
-    var editModeEndMove by remember(session) { mutableStateOf<(() -> kotlin.Unit)?>(null) }
+    var editModeEndMove by remember(session) { mutableStateOf<PhaseEndConfirm?>(null) }
 
     // a short banner whenever the phase or the player changes, so transitions are noticeable
     var banner by remember(session) { mutableStateOf<PhaseBanner?>(null) }
@@ -514,6 +520,8 @@ fun GameScreen(onQuit: () -> kotlin.Unit, onOpenForum: (GameThread) -> kotlin.Un
         moveUnits = emptyList()
         movePlan = null
         unitPicker = null
+        // its check would answer the old request, which is a no-op once that was cancelled (online: connection drop)
+        phaseEndConfirm = null
     }
 
     // autosave once per round, at the first question of a human turn (the game thread is blocked then)
@@ -1247,6 +1255,21 @@ fun GameScreen(onQuit: () -> kotlin.Unit, onOpenForum: (GameThread) -> kotlin.Un
                     // needs the seats and teams: the dialog tells what giving up does to the team
                     if (session is OnlineSession && !spectating && onlineInfo != null && !resigned) {
                         HorizontalDivider(Modifier.padding(vertical = 8.dp))
+                        // ending the game together (#105): a game has one open offer at a time
+                        val offer = onlineInfo.endOffer
+                        when {
+                            offer == null -> {
+                                Entry("Offer a draw") { endOffer = true }
+                                Entry("Ask to cancel the game") { endOffer = false }
+                            }
+                            offer.by == me -> Entry("Take back your offer") {
+                                scope.launch {
+                                    withContext(Dispatchers.IO) { runCatching { session.api.answerEndOffer(session.gameId, false) } }
+                                        .onSuccess { infoReload++; toast("Offer taken back") }.onFailure { toast(it.message ?: it.javaClass.simpleName) }
+                                }
+                            }
+                            else -> Entry(LobbyLists.endOfferText(offer, me)) { showEndOffer = true }
+                        }
                         DropdownMenuItem(
                             text = { Text("Give up", color = MaterialTheme.colorScheme.error) },
                             onClick = { showMenu = false; showResign = true },
@@ -1671,10 +1694,10 @@ fun GameScreen(onQuit: () -> kotlin.Unit, onOpenForum: (GameThread) -> kotlin.Un
                             when {
                                 // a lone battle is fought without the battle list, so warn before combat move ends
                                 // (online the server switches edit mode off when the phase ends)
-                                editMode && !online && (pending as? MoveRequest)?.nonCombat == false -> editModeEndMove = confirm.proceed
+                                editMode && !online && (pending as? MoveRequest)?.nonCombat == false -> editModeEndMove = confirm
                                 // units left unplaced are lost: asked whatever the settings say, as on the desktop
                                 pending is PlaceRequest && confirm.message.isNotEmpty() -> phaseEndConfirm = confirm
-                                (if (online) settings.confirmPhaseEndOnline else settings.confirmPhaseEnd) -> phaseEndConfirm = confirm
+                                settings.confirmPhaseEnd -> phaseEndConfirm = confirm
                                 else -> confirm.proceed()
                             }
                         },
@@ -1840,6 +1863,28 @@ fun GameScreen(onQuit: () -> kotlin.Unit, onOpenForum: (GameThread) -> kotlin.Un
             onQuit()
         }
     }
+    if (session is OnlineSession) {
+        endOffer?.let { draw ->
+            val alone = onlineInfo?.seats?.none { it.username != null && it.username != me && !it.resigned } == true
+            OfferEndDialog(session, draw, alone, onDismiss = { endOffer = null }) {
+                endOffer = null
+                infoReload++
+                // with nobody else left the game has ended: its result shows instead
+                if (it.status == "running") toast("The other players are asked")
+            }
+        }
+        // another player's offer shows by itself once, and again from the menu
+        onlineInfo?.endOffer?.takeIf { it.by != me && !resigned && (showEndOffer || (me !in it.accepted && endOfferPutOff != it.expiresAt)) }?.let { offer ->
+            val close = {
+                showEndOffer = false
+                endOfferPutOff = offer.expiresAt
+            }
+            AnswerEndOfferDialog(session, offer, me, onDismiss = close) {
+                close()
+                infoReload++
+            }
+        }
+    }
     if (showSettings) FullScreenPage(onBack = { showSettings = false }) { SettingsScreen(onBack = { showSettings = false }) }
     selectedSnapshot?.takeIf { showEffects && (it.effects.isNotEmpty() || it.otherYield.isNotEmpty()) }?.let { t ->
         AppDialog(
@@ -1907,10 +1952,14 @@ fun GameScreen(onQuit: () -> kotlin.Unit, onOpenForum: (GameThread) -> kotlin.Un
     }
     }
 
-    editModeEndMove?.let { endMove ->
+    editModeEndMove?.let { confirm ->
         EditModeBattleWarning(
             onDismiss = { editModeEndMove = null },
-            onTurnOff = { editModeEndMove = null; switchEditMode(false) { endMove() } },
+            // with edit mode off the phase ends as after any Done: asked first when the setting says so
+            onTurnOff = {
+                editModeEndMove = null
+                switchEditMode(false) { if (settings.confirmPhaseEnd) phaseEndConfirm = confirm else confirm.proceed() }
+            },
         )
     }
 

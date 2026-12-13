@@ -361,7 +361,8 @@ fun OnlineSetupScreen(
             }
         }
     }
-    LaunchedEffect(Unit) { if (listing is ListingState.Idle) MapDownloadManager.refreshListing() }
+    // also after a failed load: without the listing no unplayable map is known and no map can be downloaded here
+    LaunchedEffect(Unit) { if (listing !is ListingState.Loaded) MapDownloadManager.refreshListing() }
     LaunchedEffect(resumes, installedMaps) {
         val list = withContext(Dispatchers.IO) { runCatching { MobileEngine.listInstalledGames() } }
         installed = list.getOrElse { problem = "Could not read the installed maps: ${it.message}"; emptyList() }
@@ -431,7 +432,10 @@ fun OnlineSetupScreen(
             if (list == null || busy) {
                 CircularProgressIndicator(Modifier.padding(24.dp).align(Alignment.CenterHorizontally))
             } else {
-                Box(Modifier.weight(1f)) { GameChooser(list, ::create) }
+                // maps the listing marks Unplayable are not offered for an online game (unknown while the listing is not loaded)
+                val unplayable = (listing as? ListingState.Loaded)?.maps.orEmpty()
+                    .filter { it.quality == MapEntry.UNPLAYABLE }.map { it.normalizedName }.toSet()
+                Box(Modifier.weight(1f)) { GameChooser(list.filterNot { MapEntry.normalizeName(it.mapName) in unplayable }, ::create) }
             }
             OutlinedButton(onClick = { if (id == null) onBack() else choosing = false }, modifier = Modifier.padding(top = 8.dp)) { Text("Back") }
         }

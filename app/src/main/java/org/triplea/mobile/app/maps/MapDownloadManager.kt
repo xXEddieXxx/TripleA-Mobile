@@ -41,6 +41,8 @@ data class MapEntry(
     val lastCommitMillis: Long,
     val sizeBytes: Long?,
     val description: String,
+    /** The listing's "Quality" tag: Excellent, Good, Experimental or Unplayable; null when the map has none. */
+    val quality: String?,
 ) {
     /** Folder below the maps folder, following the repository naming rule of the listing. */
     val folderName: String = name.lowercase(Locale.ROOT).trim().replace(Regex("\\s+"), "_")
@@ -49,6 +51,8 @@ data class MapEntry(
     val normalizedName: String = normalizeName(name)
 
     companion object {
+        const val UNPLAYABLE = "Unplayable"
+
         fun normalizeName(name: String): String = name.lowercase(Locale.ROOT).replace(Regex("[_ -]"), "")
     }
 }
@@ -166,6 +170,11 @@ object MapDownloadManager {
                 lastCommitMillis = map.optLong("lastCommitDateEpochMilli"),
                 sizeBytes = map.optLong("downloadSizeInBytes").takeIf { it > 0 },
                 description = htmlToText(map.optString("description")),
+                quality = map.optJSONArray("mapTags")?.let { tags ->
+                    (0 until tags.length()).mapNotNull { tags.optJSONObject(it) }
+                        .firstOrNull { it.optString("name") == "Quality" }
+                        ?.optString("value")?.takeIf { it.isNotEmpty() }
+                },
             )
         }.sortedByDescending { it.lastCommitMillis }
             // a few names are listed twice (old and new repository); both would install into one folder, keep the newer

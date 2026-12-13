@@ -419,8 +419,20 @@ the game; a human seat on a phone is played through JSON messages (`protocol/`):
   per player as the desktop's "Show Dice Stats", counted from the history's dice rolls so every device and a
   loaded save agree (`DiceStats.kt`, #90, #98). Online the edit mode entry stands in the Multiplayer menu
   ("Ask for edit mode", or "Edit mode" in a game that needs no consent; #98). A running game whose map is not on
-  the device offers the download when it is opened (`MissingMapDialog`, #99). Ending a phase is confirmed online
-  only with the setting "Confirm in online games too" (off by default, #101). Where a nation's turn opens
+  the device offers the download when it is opened (`MissingMapDialog`, #99). "Confirm before ending a phase"
+  decides for online games too (#108 took the separate online switch of #101 back); units left unplaced are
+  asked about whatever it says. A game can end by agreement (#105, protocol v6): "Offer a draw" and "Ask to cancel
+  the game" in the Multiplayer menu post an offer to the server (`ServerApi.offerEnd`), at any time, whoever is to
+  move. The game's info carries the open offer (`GameInfoDto.endOffer`): the other players get a dialog in the game
+  (`AnswerEndOfferDialog`; closed without an answer it comes back from the menu), a line in the games list and a push,
+  and answer with `ServerApi.answerEndOffer`; the menu of the player who offered has "Take back your offer". When all
+  have accepted, the server ends the game as a draw (finished without winners) or cancelled (aborted); one decline, a
+  resignation or three days end the offer. The server tells every change with a `LobbyUpdate`: the game screen
+  fetches its info again, and `Social` shows a notification for a new offer to answer (the server pushes only to
+  players without a connection); `TurnCheckWorker` does the same every 15 minutes for a device without push, and
+  both remember the offer shown in the worker's prefs (`newEndOffer`) and take the notification away once the
+  offer is gone. Its tag is `battle:end:<gameId>`, the one the server's push has, apart from a battle question's. With no other player left the game ends at once, and the dialog says so. An app with a newer protocol than the server is refused, so the server is deployed
+  first. Where a nation's turn opens
   with its end-turn step (Feudal Japan Warlords, the minor nations of Total World War) the button reads
   "Collect income", or "Continue" for a `NoPuEndTurnDelegate`, and asks nothing (#102). The battle window shows the last roll only (#91); with Low Luck its one
   die and the certain hits stand in a line of their own (`LowLuckLine`, #92).
@@ -628,7 +640,9 @@ the game; a human seat on a phone is played through JSON messages (`protocol/`):
     stuck on "map not installed"): the map banner then shows "Download map" for a map of the download list, which
     downloads it in place with its progress ("Downloading 42%", `MapDownloadManager`, #45; the screen refreshes when it
     finishes), or "Not installed · Get map" (opens the map browser) for one that is not in the list; the installed maps
-    are read again on resume. A tap on the map card opens the single player game details (Notes / Rules / Units) of the
+    are read again on resume. The listing's `Quality` tag (`MapEntry.quality`: Excellent, Good, Experimental,
+    Unplayable) stands on each row of the map browser with a filter chip per value; a map marked Unplayable shows
+    only with its chip or when it is on the device, and is not offered for a new online game (#107). A tap on the map card opens the single player game details (Notes / Rules / Units) of the
     installed map (#44). The "Rules" chip (#43) opens the game's editable properties: the creator edits them in the
     lobby (sent as `options`, only the values that differ from the game's defaults; Apply waits for the map), everyone
     else sees them read-only. "More" holds "Automatic casualties" (#47, on by default), "Abandoned after 30 days" and

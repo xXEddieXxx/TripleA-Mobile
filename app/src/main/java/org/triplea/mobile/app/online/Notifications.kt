@@ -72,6 +72,9 @@ object Notifications {
         }
     }
 
+    /** Takes the notification of [channel] and [tag] away: what it told is over. */
+    fun cancel(context: Context, channel: String, tag: String) = NotificationManagerCompat.from(context).cancel("$channel:$tag", NOTIFICATION_ID)
+
     fun inForeground(): Boolean =
         ActivityManager.RunningAppProcessInfo().also { ActivityManager.getMyMemoryState(it) }.importance ==
             ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND

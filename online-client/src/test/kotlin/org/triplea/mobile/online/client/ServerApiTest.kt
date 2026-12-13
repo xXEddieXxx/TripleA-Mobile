@@ -12,6 +12,7 @@ import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.triplea.mobile.protocol.EndOfferDto
 import org.triplea.mobile.protocol.StandingOrdersDto
 import org.triplea.mobile.protocol.TokensDto
 import org.triplea.mobile.protocol.UpdateGameRequest
@@ -385,6 +386,26 @@ class ServerApiTest {
         server.takeRequest().let {
             assertThat(it.method to it.url.encodedPath).isEqualTo("POST" to "/games/g1/take-over")
             assertThat(it.body!!.utf8()).isEqualTo("""{"username":"bob"}""")
+        }
+    }
+
+    @Test
+    fun `an offer to end the game and its answer are posted and return the game`() {
+        store.tokens = TokensDto("a1", "r1", 900, "alice")
+        val game = """{"id":"g1","mapName":"minimap","gameName":"Minimap","status":"running","seats":[],"version":1,"round":2,"step":null,""" +
+            """"currentPlayer":null,"endOffer":{"draw":true,"by":"alice","expiresAt":5}}"""
+        repeat(2) { server.enqueue(json(200, game)) }
+
+        assertThat(api.offerEnd("g1", draw = true).endOffer).isEqualTo(EndOfferDto(draw = true, by = "alice", expiresAt = 5))
+        api.answerEndOffer("g1", accept = false)
+
+        server.takeRequest().let {
+            assertThat(it.method to it.url.encodedPath).isEqualTo("POST" to "/games/g1/end-offer")
+            assertThat(it.body!!.utf8()).isEqualTo("""{"draw":true}""")
+        }
+        server.takeRequest().let {
+            assertThat(it.method to it.url.encodedPath).isEqualTo("POST" to "/games/g1/end-offer/answer")
+            assertThat(it.body!!.utf8()).isEqualTo("""{"accept":false}""")
         }
     }
 

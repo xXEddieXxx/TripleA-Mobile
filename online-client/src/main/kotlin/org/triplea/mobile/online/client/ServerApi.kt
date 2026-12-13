@@ -25,6 +25,8 @@ import org.triplea.mobile.protocol.DefenderModeRequest
 import org.triplea.mobile.protocol.DeleteAccountRequest
 import org.triplea.mobile.protocol.DeviceRequest
 import org.triplea.mobile.protocol.EmailConfirmRequest
+import org.triplea.mobile.protocol.EndOfferAnswer
+import org.triplea.mobile.protocol.EndOfferRequest
 import org.triplea.mobile.protocol.EmailRequest
 import org.triplea.mobile.protocol.ErrorDto
 import org.triplea.mobile.protocol.FeaturesDto
@@ -251,6 +253,17 @@ class ServerApi(baseUrl: String, private val tokens: TokenStore, internal val cl
      * that team wins; once no player is left in a game against the AI, it ends without a winner.
      */
     fun resign(id: String) = done { Request.Builder().url(url("/games/$id/resign")).post(ByteArray(0).toRequestBody()) }
+
+    /**
+     * Offers the other players to end running game [id]: as a [draw], or cancelled without a result. It ends once all have
+     * accepted, at once when nobody else is left. 409 while an offer is open or after the user's last one was declined.
+     */
+    fun offerEnd(id: String, draw: Boolean): GameInfoDto =
+        authed(GameInfoDto.serializer()) { post("/games/$id/end-offer", EndOfferRequest.serializer(), EndOfferRequest(draw)) }
+
+    /** Accepts or declines the open offer to end game [id]; the player who made it takes it back with false. 409 without one. */
+    fun answerEndOffer(id: String, accept: Boolean): GameInfoDto =
+        authed(GameInfoDto.serializer()) { post("/games/$id/end-offer/answer", EndOfferAnswer.serializer(), EndOfferAnswer(accept)) }
 
     fun friends(): List<FriendDto> = authed(ListSerializer(FriendDto.serializer())) { get("/friends") }
 

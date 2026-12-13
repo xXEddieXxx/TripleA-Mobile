@@ -66,6 +66,9 @@ import org.triplea.mobile.app.maps.ListingState
 import org.triplea.mobile.app.maps.MapDownloadManager
 import org.triplea.mobile.app.maps.MapEntry
 
+/** The values of the listing's "Quality" tag, best first: one filter chip each. */
+private val QUALITIES = listOf("Excellent", "Good", "Experimental", MapEntry.UNPLAYABLE)
+
 /** The map browser: the desktop client's "Download Maps" window, sized for a phone. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -75,6 +78,7 @@ fun MapBrowserScreen(onBack: () -> Unit) {
     val downloads by MapDownloadManager.downloads.collectAsState()
     var query by remember { mutableStateOf("") }
     var installedOnly by remember { mutableStateOf(false) }
+    var qualities by remember { mutableStateOf(emptySet<String>()) }
     var deleteCandidate by remember { mutableStateOf<MapEntry?>(null) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -153,10 +157,22 @@ fun MapBrowserScreen(onBack: () -> Unit) {
                             onClick = { installedOnly = !installedOnly },
                             label = { Text("Installed") },
                         )
+                        QUALITIES.forEach { quality ->
+                            FilterChip(
+                                selected = quality in qualities,
+                                onClick = { qualities = if (quality in qualities) qualities - quality else qualities + quality },
+                                label = { Text(quality) },
+                            )
+                        }
                     }
                     val filtered = state.maps.filter { entry ->
+                        val onDevice = installed.containsKey(entry.normalizedName)
                         (query.isBlank() || entry.name.contains(query, ignoreCase = true) || entry.description.contains(query, ignoreCase = true)) &&
-                            (!installedOnly || installed.containsKey(entry.normalizedName))
+                            (!installedOnly || onDevice) &&
+                            // unplayable maps show on request only, or when on the device or on their way there,
+                            // so they can be deleted and a download keeps its progress, Cancel and Retry
+                            (if (qualities.isEmpty()) entry.quality != MapEntry.UNPLAYABLE || onDevice || downloads.containsKey(entry.normalizedName)
+                            else entry.quality in qualities)
                     }
                     Text(
                         "${filtered.size} of ${state.maps.size} maps" + if (state.fromCache) "  ·  list from cache" else "",
@@ -200,7 +216,7 @@ private fun MapRow(entry: MapEntry, installed: InstalledMap?, download: Download
                 Column(Modifier.weight(1f)) {
                     Text(entry.name, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Text(
-                        "Updated " + DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(entry.lastCommitMillis)) +
+                        (entry.quality?.let { "$it  ·  " } ?: "") + "Updated " + DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(entry.lastCommitMillis)) +
                             (entry.sizeBytes?.let { String.format(Locale.ROOT, "  ·  %.0f MB", it / 1_048_576.0) } ?: ""),
                         style = MaterialTheme.typography.labelSmall,
                     )

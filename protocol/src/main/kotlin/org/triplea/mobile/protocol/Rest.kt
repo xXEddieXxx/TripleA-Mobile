@@ -116,6 +116,24 @@ data class VacationRequest(val days: Int)
 data class TakeOverRequest(val username: String)
 
 /**
+ * v6, POST /games/{id}/end-offer: the caller offers the other players to end the running game: as a [draw] (finished
+ * without a winner) or, without it, cancelled (aborted, without a result). A game with no other player ends at once.
+ */
+@Serializable
+data class EndOfferRequest(val draw: Boolean)
+
+/** v6, POST /games/{id}/end-offer/answer: the caller accepts the open offer or declines it; the player who made it takes it back with false. */
+@Serializable
+data class EndOfferAnswer(val accept: Boolean)
+
+/**
+ * v6: the open offer to end a running game ([EndOfferRequest]): [by] made it, [accepted] said yes so far. It ends the
+ * game once every other player still in it has accepted; one who declines, or [expiresAt] (epoch ms), ends the offer.
+ */
+@Serializable
+data class EndOfferDto(val draw: Boolean, val by: String, val accepted: List<String> = emptyList(), val expiresAt: Long)
+
+/**
  * A player's standing orders in one game: the answers out of turn when they are not asked (null: the
  * engine default answer). [casualties]: cheapest_first (by production cost), weakest_first (the lowest attack
  * for the side that moves, else the lowest defence; ties by cost), aircraft_last or custom: by [casualtyOrder],
@@ -211,6 +229,8 @@ data class GameInfoDto(
     val editAutoAccept: Boolean = false,
     /** v4: the creator's name for the game ([CreateGameRequest.title]); null: none, show [gameName]. */
     val title: String? = null,
+    /** v6: the open offer to end this running game by agreement; null: none. */
+    val endOffer: EndOfferDto? = null,
 )
 
 /**

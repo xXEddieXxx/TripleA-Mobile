@@ -63,7 +63,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.triplea.mobile.app.game.GameController
+import org.triplea.mobile.app.online.LobbyLists
 import org.triplea.mobile.app.online.OnlineSession
+import org.triplea.mobile.protocol.EndOfferDto
 import org.triplea.mobile.protocol.GameInfoDto
 import org.triplea.mobile.protocol.StandingOrdersDto
 
@@ -81,6 +83,12 @@ internal fun rememberGameInfo(session: OnlineSession, reload: Int = 0): GameInfo
         // a burst of changes (an AI turn) fetches once; the first fetch at once
         if (info != null) delay(INFO_DEBOUNCE_MS)
         withContext(Dispatchers.IO) { runCatching { session.api.game(session.gameId) } }.onSuccess { info = it }
+    }
+    // the server pushes the game when an offer to end it changes (#105); fetched, as the pushed info is not this player's view
+    LaunchedEffect(session) {
+        Social.gameUpdates.collect { update ->
+            if (update.game.id == session.gameId) withContext(Dispatchers.IO) { runCatching { session.api.game(session.gameId) } }.onSuccess { info = it }
+        }
     }
     val someoneWaits = info?.waitingSince?.isNotEmpty() == true
     LaunchedEffect(session, someoneWaits) {
@@ -263,6 +271,87 @@ internal fun ResignDialog(session: OnlineSession, info: GameInfoDto?, me: String
                     }
                 },
             ) { Text("Give up") }
+        },
+    ) {}
+}
+
+/** What accepting an offer to end the game does, for the dialogs of the player who offers and of those who are asked. */
+internal fun endOfferEffect(draw: Boolean): String =
+    if (draw) "The game ends without a winner and counts as a draw" else "The game ends without a result"
+
+/**
+ * Offers the other players to end the game: as a [draw], or cancelled without a result. They can answer for three days,
+ * also when it is not their turn. [alone]: no other player is left in the game, so the server ends it at once.
+ * [onDone] gets the game as the server has it afterwards.
+ */
+@Composable
+internal fun OfferEndDialog(session: OnlineSession, draw: Boolean, alone: Boolean, onDismiss: () -> kotlin.Unit, onDone: (GameInfoDto) -> kotlin.Unit) {
+    EndOfferDialog(
+        title = when {
+            !draw -> "Cancel the game?"
+            alone -> "End the game as a draw?"
+            else -> "Offer a draw?"
+        },
+        subtitle = endOfferEffect(draw) + if (alone) {
+            " now: no other player is left in it. This cannot be undone."
+        } else {
+            " once every other player has accepted. They have three days to answer; the game goes on meanwhile."
+        },
+        yes = when {
+            alone -> "End game"
+            draw -> "Offer draw"
+            else -> "Ask to cancel"
+        },
+        no = "Back",
+        onDismiss = onDismiss,
+        onDone = onDone,
+    ) { accept -> if (accept) session.api.offerEnd(session.gameId, draw) else null }
+}
+
+/** Another player's [offer] to end the game: accept or decline; closing it leaves the offer open ([onDismiss]). */
+@Composable
+internal fun AnswerEndOfferDialog(session: OnlineSession, offer: EndOfferDto, me: String, onDismiss: () -> kotlin.Unit, onDone: (GameInfoDto) -> kotlin.Unit) {
+    EndOfferDialog(
+        title = LobbyLists.endOfferText(offer, me),
+        subtitle = endOfferEffect(offer.draw) + " once every other player has accepted." + if (me in offer.accepted) " You have accepted." else "",
+        yes = "Accept",
+        no = "Decline",
+        onDismiss = onDismiss,
+        onDone = onDone,
+    ) { accept -> session.api.answerEndOffer(session.gameId, accept) }
+}
+
+/** The two dialogs above: [send] runs off the main thread with the button's answer; null closes without a call, an error is shown. */
+@Composable
+private fun EndOfferDialog(
+    title: String,
+    subtitle: String,
+    yes: String,
+    no: String,
+    onDismiss: () -> kotlin.Unit,
+    onDone: (GameInfoDto) -> kotlin.Unit,
+    send: (Boolean) -> GameInfoDto?,
+) {
+    var error by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    fun answer(accept: Boolean) {
+        busy = true
+        scope.launch {
+            withContext(Dispatchers.IO) { runCatching { send(accept) } }
+                .onSuccess { if (it == null) onDismiss() else onDone(it) }.onFailure { error = it.message ?: it.javaClass.simpleName }
+            busy = false
+        }
+    }
+    AppDialog(
+        title = title,
+        subtitle = subtitle,
+        onDismiss = onDismiss,
+        status = error,
+        statusColor = MaterialTheme.colorScheme.error,
+        buttons = {
+            TextButton(enabled = !busy, onClick = { answer(false) }) { Text(no) }
+            Button(enabled = !busy, onClick = { answer(true) }) { Text(yes) }
         },
     ) {}
 }

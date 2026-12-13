@@ -1024,7 +1024,9 @@ private fun gameStatus(game: GameInfoDto, me: String, presence: Map<String, Bool
             turn.username == me -> "Your turn"
             else -> "${turn.username ?: displayName(turn.nation)} to move"
         }
-        listOfNotNull(who, "away".takeIf { isAway(turn, me, presence) }, game.timeControl?.let(::paceLabel)).joinToString(" · ")
+        // an open offer to end the game comes first: it wants an answer whoever is to move
+        listOfNotNull(game.endOffer?.let { LobbyLists.endOfferText(it, me) }, who, "away".takeIf { isAway(turn, me, presence) }, game.timeControl?.let(::paceLabel))
+            .joinToString(" · ")
     }.orEmpty()
     "lobby" -> {
         // free seats first, as they hold the start up longest
