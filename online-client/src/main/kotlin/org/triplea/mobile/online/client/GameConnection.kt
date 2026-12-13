@@ -119,7 +119,7 @@ class GameConnection(
     private val online = OnlineClient(ui, events)
     private val runner: ExecutorService = Executors.newSingleThreadExecutor { daemon(it, "online-questions") }
     private val reconnects: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor { daemon(it, "online-reconnect") }
-    private val socketClient = api.socketClient()
+    private val socketClient = api.socketClient(GAME_PING_SECONDS)
 
     /** The current copy. */
     @Volatile var data: GameData? = null

@@ -94,8 +94,9 @@ data class Presence(val username: String, val online: Boolean) : ServerMessage
 data class LobbyUpdate(val game: GameInfoDto, val deleted: Boolean = false) : ServerMessage
 
 /**
- * The app sends [text] (1 to 500 characters, trimmed) to [channel]: `lobby`, `game:<id>` (players), `spectate:<id>`
- * (spectators) or (v3) `dm:<a>:<b>`, the private chat of users a < b (ids), which only accepted friends may send to.
+ * The app sends [text] (1 to 500 characters, trimmed) to [channel]: `lobby`, `game:<id>` (players, and spectators while
+ * they watch), `spectate:<id>` (spectators alone; older apps) or (v3) `dm:<a>:<b>`, the private chat of users a < b
+ * (ids), which only accepted friends may send to.
  */
 @Serializable
 @SerialName("chat_send")

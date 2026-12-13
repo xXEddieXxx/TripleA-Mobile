@@ -158,8 +158,9 @@ alice's token (login as in section 5).
    Watch. Watch: the game screen opens read-only with "Watching · save N (a few saves behind)" at
    the bottom, N = the server's version − 3. No dialog ever opens; the menu has no Standing orders or
    take-over.
-3. Carol's chat button: the spectator chat (`spectate:<id>`). A message from carol shows; alice's
-   `GET /chat/spectate:<id>` gives "No such chat", and her game chat does not contain it.
+3. Carol's chat button: the game's chat (`game:<id>`), with what alice wrote before. A message from
+   carol shows in alice's game chat too. The header names the player of the nation to move, and
+   "Players" lists who plays what. After carol stops watching, her `GET /chat/game:<id>` gives "No such chat".
 4. `curl localhost:8080/games/<id>/save?spectate=true&version=<latest>` as carol: 403; without
    `spectate`: 404; with `spectate=true` only: 200 with `X-Game-Version` = latest − 3.
 5. Alice aborts the game (`POST /games/<id>/abort`): carol's screen shows the game over message

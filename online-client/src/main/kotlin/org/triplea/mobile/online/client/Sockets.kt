@@ -31,8 +31,16 @@ internal fun ServerApi.socketToken(expired: String?, loggedOut: (reason: String)
 /** Seconds to wait before the next try after [failures] failed ones: 1, 2, 4 ... up to 30. */
 internal fun backoffSeconds(failures: Int): Long = minOf(1L shl minOf(failures, 5), MAX_BACKOFF_SECONDS)
 
+/**
+ * The game socket pings this often: an answer sent into a dead link leaves the player without a question until a
+ * ping fails (after one to two intervals), so it must not take the 20 to 40 s the social socket can afford (#110).
+ * Not shorter: a link that only stalls for a few seconds would be dropped, and a drop cancels the open question.
+ */
+internal const val GAME_PING_SECONDS = 10L
+
 // pings find half-open connections (network switch, NAT timeout) that would never fail by themselves
-internal fun ServerApi.socketClient(): OkHttpClient = client.newBuilder().pingInterval(PING_SECONDS, TimeUnit.SECONDS).build()
+internal fun ServerApi.socketClient(pingSeconds: Long = PING_SECONDS): OkHttpClient =
+    client.newBuilder().pingInterval(pingSeconds, TimeUnit.SECONDS).build()
 
 /** Answers the server's close and reports every end of the socket to [dropped]. */
 internal abstract class ServerSocketListener : WebSocketListener() {

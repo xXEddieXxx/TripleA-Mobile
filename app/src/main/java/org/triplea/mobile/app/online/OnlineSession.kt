@@ -62,6 +62,9 @@ class OnlineSession(
         spectate = spectating,
     )
 
+    /** The first copy has arrived: until then there is no game to show. */
+    val loaded: Boolean get() = connection.data != null
+
     override val gameData: GameData get() = connection.data ?: error("the game is not loaded yet")
     override val mapData: MapData get() = assets().mapData
     override val resourceLoader: ResourceLoader get() = assets().loader

@@ -146,6 +146,7 @@ import org.triplea.mobile.app.push.PushPlatform
 import org.triplea.mobile.app.R
 import org.triplea.mobile.app.game.GameController
 import org.triplea.mobile.app.online.LobbyLists
+import org.triplea.mobile.app.online.Notifications
 import org.triplea.mobile.app.online.OnlineApi
 import org.triplea.mobile.app.online.OnlineCache
 import org.triplea.mobile.app.online.Social
@@ -336,6 +337,8 @@ fun OnlineScreen(
             return@run
         }
         if (game.status != "running") error("This game is over")
+        // the server answers with a game to watch too (#111): an old notification of a game the user left opens nothing
+        if (!spectate && game.seats.none { it.username == username.orEmpty() }) error("No such game")
         // its map is not on this device: the download is offered instead of failing at the first save (#99)
         if (MobileEngine.listInstalledGames().none { sameMap(it.mapName, game.mapName) }) {
             scope.launch { if (!replaced()) missingMap = game to spectate }
@@ -347,7 +350,15 @@ fun OnlineScreen(
             GameController.startOnline(server, game, username.orEmpty(), spectate)
         }
         scope.showOnline(session) {
-            if (!replaced()) onOpenGame() else if (GameController.session === session) GameController.quit()
+            if (replaced()) {
+                if (GameController.session === session) GameController.quit()
+                return@showOnline
+            }
+            // what its notifications told is on the screen now: a later tap on one would open nothing (#109)
+            Notifications.cancel(context, Notifications.TURNS, id)
+            Notifications.cancel(context, Notifications.BATTLE, id)
+            Notifications.cancel(context, Notifications.BATTLE, "end:$id") // an offer to end it: the game screen asks
+            onOpenGame()
         }
     }
 
@@ -1158,6 +1169,9 @@ private fun LobbyCard(
 /** The lock of a password game, shown before its status. */
 private fun lockOf(game: GameInfoDto) = if (game.visibility == "password") Icons.Filled.Lock else null
 
+/** A running game whose turn is this old says so in the lobby. */
+private const val QUIET_GAME_MS = 48 * 3_600_000L
+
 /**
  * A running game of others: its pace and the Watch button, greyed out without spectators. Version 0: the server
  * has no save old enough for spectators yet.
@@ -1165,8 +1179,13 @@ private fun lockOf(game: GameInfoDto) = if (game.visibility == "password") Icons
 @Composable
 private fun WatchCard(game: GameInfoDto, preview: Path?, enabled: Boolean, onWatch: () -> kotlin.Unit) {
     val watchable = game.allowSpectators && game.version > 0
+    // a turn nobody has played for days: the game still runs for the server, but there is nothing to watch (#111)
+    val now = System.currentTimeMillis()
+    val quiet = game.turnSince?.takeIf { now - it >= QUIET_GAME_MS }?.let { "No move for ${waitingText(it, now)}" }
     val status = listOfNotNull(
-        if (game.allowSpectators) "Running" else "No spectators",
+        "No spectators".takeUnless { game.allowSpectators },
+        // instead of "Running" (the section's title says that): next to the Watch button there is room for one of them
+        quiet ?: "Running".takeIf { game.allowSpectators },
         game.timeControl?.let(::paceLabel),
     ).joinToString(" · ")
     Card(Modifier.fillMaxWidth().alpha(if (game.allowSpectators) 1f else 0.6f)) {

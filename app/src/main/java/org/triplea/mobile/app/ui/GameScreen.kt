@@ -245,6 +245,9 @@ import org.triplea.mobile.app.render.ImageCache
 
 private val SIDE_PANEL_WIDTH = 260.dp
 
+/** An online step of the player without a question for this long says "Waiting for the server…". */
+private const val SERVER_QUIET_MS = 3_000L
+
 /**
  * The game screen. The map fills the screen; everything else floats on top of it: a status line at
  * the top left, the phase actions at the bottom right, the territory status line at the bottom, the
@@ -254,7 +257,9 @@ private val SIDE_PANEL_WIDTH = 260.dp
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun GameScreen(onQuit: () -> kotlin.Unit, onOpenForum: (GameThread) -> kotlin.Unit) {
-    val session: GameSession = GameController.session ?: run {
+    // an online game that still loads is none yet: it replaces the session while this screen leaves for it (a tapped
+    // notification of another game, #109), and has no map to draw before its first copy
+    val session: GameSession = GameController.session?.takeIf { it !is OnlineSession || it.loaded } ?: run {
         LaunchedEffect(Unit) { onQuit() }
         return
     }
@@ -395,7 +400,7 @@ fun GameScreen(onQuit: () -> kotlin.Unit, onOpenForum: (GameThread) -> kotlin.Un
     var reportGame by remember { mutableStateOf(false) }
     var reportedPlayer by remember { mutableStateOf<String?>(null) }
     val me = AppSettings.tokens.tokens?.username.orEmpty()
-    // a spectator has no seat: no game info, orders or take-over, and its own chat channel
+    // a spectator has no seat: no orders, take-over or offers; the game's info is the lobby's view of it (who plays what)
     val spectating = (session as? OnlineSession)?.spectating == true
     var infoReload by remember { mutableIntStateOf(0) }
     val gameInfo = (session as? OnlineSession)?.let { rememberGameInfo(it, infoReload) }
@@ -1174,8 +1179,17 @@ fun GameScreen(onQuit: () -> kotlin.Unit, onOpenForum: (GameThread) -> kotlin.Un
         }
     }
 
-    val chatChannel = (session as? OnlineSession)?.let { (if (spectating) "spectate:" else "game:") + it.gameId }
+    // spectators are in the game's chat while they watch (#111)
+    val chatChannel = (session as? OnlineSession)?.let { "game:" + it.gameId }
     val chatUnread = chatChannel?.let { rememberUnread(it, me, showChat) } ?: 0
+    // a spectator is in the chat only while the game connection is open: what was written during a drop is fetched
+    // once it is back. The server may still be registering the new Watch ("No such chat" until then), hence the retries
+    if (spectating && chatChannel != null) LaunchedEffect(onlineState == null) {
+        repeat(3) {
+            if (onlineState != null || withContext(Dispatchers.IO) { runCatching { Social.loadHistory(chatChannel) } }.isSuccess) return@LaunchedEffect
+            delay(1_000)
+        }
+    }
 
     fun switchEditMode(on: Boolean, then: () -> kotlin.Unit = {}) {
         val target = editSession ?: return
@@ -1576,12 +1590,24 @@ fun GameScreen(onQuit: () -> kotlin.Unit, onOpenForum: (GameThread) -> kotlin.Un
                 // without a word it looks like a dead connection
                 val myStep = onlineInfo?.seats?.any { it.nation == status.playerName && it.username == me } == true
                 val decides = turn?.username?.takeIf { !turn.ai && it != me && myStep && pending == null }
+                // my step without a question: the answer is on its way or the server works on it. Said after a moment, so a
+                // link that died under the answer does not look like a missing button until the ping notices it (#110).
+                // Only while the server says it is this player's move: not while the AI plays the seat or another player is asked
+                val unasked = online && status.isHumanTurn && pending == null && onlineState == null && gameOver == null &&
+                    turn != null && turn.username == me && !turn.ai
+                val serverQuiet by produceState(false, unasked) {
+                    value = false
+                    if (unasked) {
+                        delay(SERVER_QUIET_MS)
+                        value = true
+                    }
+                }
                 when {
-                    turn == null -> kotlin.Unit
                     decides != null -> OverlayChip {
                         Text(if (isAway(turn, me, presence)) "Waiting for $decides, who is away" else "Waiting for $decides to decide", style = MaterialTheme.typography.labelLarge)
                     }
-                    isAway(turn, me, presence) -> OverlayChip { Text("${turn.username} is away", style = MaterialTheme.typography.labelLarge) }
+                    turn != null && isAway(turn, me, presence) -> OverlayChip { Text("${turn.username} is away", style = MaterialTheme.typography.labelLarge) }
+                    serverQuiet -> OverlayChip { Text("Waiting for the server…", style = MaterialTheme.typography.labelLarge) }
                 }
             }
             // the phase banner shows for a moment over everything

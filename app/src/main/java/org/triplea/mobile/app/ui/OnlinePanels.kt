@@ -426,7 +426,7 @@ internal fun playerSuffix(info: GameInfoDto?, nation: String): String {
     }
 }
 
-private fun waitingText(since: Long, now: Long): String {
+internal fun waitingText(since: Long, now: Long): String {
     val min = ((now - since) / 60_000).coerceAtLeast(0)
     return when {
         min < 60 -> "${min}m"

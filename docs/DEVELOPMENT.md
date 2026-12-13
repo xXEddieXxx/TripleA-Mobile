@@ -466,9 +466,14 @@ the game; a human seat on a phone is played through JSON messages (`protocol/`):
   announced one>` (so held events match the copy; the newest allowed once it is no longer kept) and drops every
   `Question`; the server sends it none, so `pending` stays empty. The server sends spectators each
   `GameVersion` and its events `spectator_delay_versions` (3) saves late, and the final state at once
-  when the game ends. `WatchRefused` closes the connection. The chat sheet uses channel
-  `spectate:<id>` (the users watching right now), not `game:<id>`; standing orders and
-  take-over are hidden.
+  when the game ends. `WatchRefused` closes the connection. The chat sheet is the game's chat
+  (`game:<id>`: the server counts the users watching right now as its members, #111; the separate
+  `spectate:<id>` is what older apps use; after a reconnect of the game connection the screen loads
+  the history again, as the server sent the spectator nothing meanwhile), and the header, "Players" and "Game settings" read
+  `GET /games/{id}`, which gives a spectator the game as their lobby lists it (so `OnlineScreen.open`
+  refuses a game without a seat of the user unless it is opened to watch). Standing orders and
+  take-over are hidden. In the lobby a running game whose turn started 48 h ago or more says
+  "No move for 3d" instead of "Running" (`GameInfoDto.turnSince`).
 - **Turn notifications** (milestone 3b): `TurnCheckWorker` (WorkManager) polls `GET /me/turns`
   (`TurnDto`: the open questions for the user's seats) every 15 minutes on a network, while logged
   in (enqueued and cancelled by the Online screen). It notifies once per new waiting question
@@ -497,7 +502,10 @@ the game; a human seat on a phone is played through JSON messages (`protocol/`):
   it twice. The Games tab lists it on top with Decline (leaves the seat). In front with the social socket open no notification
   is shown. A tap opens the game through `MainActivity.EXTRA_GAME_ID`, `NavArgs.pendingGame` and
   `OnlineScreen.open(id)`; with a live local game running it first asks "Leave this game to decide?"
-  (nothing is quit before the answer). Notifications of the same game on different channels do not
+  (nothing is quit before the answer). From another online game the game screen leaves first and the new
+  session replaces `GameController.session` before its first copy is there: `GameScreen` shows an
+  `OnlineSession` only once it is `loaded` (#109). A game that has opened takes its turn, battle and end-offer notifications
+  away, so none is left that would open the game already on the screen. Notifications of the same game on different channels do not
   replace each other (`Notifications.show` tags them `<channel>:<tag>`).
   The server's defender window depends on the pace: hours and daily 12 h, live and no pace 5 min / 30 min
   (online / offline; online = at least one WebSocket). The battle push goes out in every game type; it names
@@ -692,7 +700,12 @@ the game; a human seat on a phone is played through JSON messages (`protocol/`):
     ("please log in again"), `UpdateRequired`, a save that does not load or a missing map before
     that fails the start with the reason on the Online screen. Afterwards a drop cancels the open
     question, shows a "Reconnecting" banner and holds new questions until the connection is back;
-    the server then sends the question again.
+    the server then sends the question again. A link that died without an error (the answer goes
+    nowhere) is only found by the WebSocket ping: the game socket pings every 10 s
+    (`GAME_PING_SECONDS`, the social socket every 20 s), so that takes 10 to 20 s (a shorter ping would drop links that only stall), and meanwhile the
+    player's own step without a question says "Waiting for the server…" after 3 s (#110; only while
+    `GameInfoDto.turn` names this player and not the AI). An answer
+    lost that way is not sent again: the server re-sends its question and the player answers once more.
   - The per-round autosave is off online (the server keeps the game); "Save" still writes the
     copy to a local file.
   - A local server must be reachable from the device: `10.0.2.2` on the emulator, the PC's
