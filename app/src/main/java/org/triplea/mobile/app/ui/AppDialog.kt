@@ -1,6 +1,14 @@
 package org.triplea.mobile.app.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -17,6 +25,8 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Forum
+import androidx.compose.material.icons.filled.Map
+import androidx.compose.runtime.MutableState
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.TextButton
@@ -59,6 +69,12 @@ fun AskOpponentButton(question: String) {
 }
 
 /**
+ * Set by the game screen around the engine's questions: true while the question is put away to
+ * look at the map. The dialog's own state lives in its caller, so it is all there on return.
+ */
+val LocalMapPeek = compositionLocalOf<MutableState<Boolean>?> { null }
+
+/**
  * The app's dialog frame, used by every pop-up so they all look and behave the same: a plain
  * rounded sheet with a title, content that is bounded to the screen (a list inside scrolls by
  * itself), and a button row that always stays on screen, with room for a short status such as
@@ -73,9 +89,13 @@ fun AppDialog(
     subtitle: String? = null,
     status: String? = null,
     statusColor: Color? = null,
+    /** Offers the map button where [LocalMapPeek] is set: by default a question that must be answered, the others close with their X. */
+    mapPeek: Boolean = onDismiss == null,
     buttons: @Composable RowScope.() -> kotlin.Unit,
     content: @Composable ColumnScope.() -> kotlin.Unit,
 ) {
+    val peek = LocalMapPeek.current.takeIf { mapPeek }
+    if (peek?.value == true) return
     val windowHeight = LocalWindowInfo.current.containerSize.height
     val screenHeight = with(LocalDensity.current) { windowHeight.toDp() }
     Dialog(
@@ -110,6 +130,9 @@ fun AppDialog(
                                 modifier = Modifier.padding(top = 4.dp),
                             )
                         }
+                    }
+                    if (peek != null) {
+                        IconButton(onClick = { peek.value = true }) { Icon(Icons.Filled.Map, contentDescription = "show map") }
                     }
                     if (onDismiss != null) {
                         // the X closes without a choice; the buttons below confirm one
@@ -193,6 +216,8 @@ fun CountRow(
     onChange: (Int) -> kotlin.Unit,
     modifier: Modifier = Modifier,
     leading: (@Composable () -> kotlin.Unit)? = null,
+    /** The amount can be typed as well. */
+    typed: Boolean = false,
 ) {
     Surface(
         shape = RoundedCornerShape(12.dp),
@@ -210,7 +235,7 @@ fun CountRow(
                     Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
-            Stepper(value, max, onChange)
+            Stepper(value, max, onChange, typed)
         }
     }
 }
@@ -223,14 +248,39 @@ fun ConfirmButton(enabled: Boolean = true, onClick: () -> kotlin.Unit) {
     }
 }
 
-/** Minus, number, plus. */
+/** Minus, number, plus. With [typed] the number is a field too: a large amount is typed faster than stepped. */
 @Composable
-fun Stepper(value: Int, max: Int, onChange: (Int) -> kotlin.Unit) {
+fun Stepper(value: Int, max: Int, onChange: (Int) -> kotlin.Unit, typed: Boolean = false) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = { onChange(value - 1) }, enabled = value > 0) {
             Icon(Icons.Filled.Remove, contentDescription = "less")
         }
-        Text(
+        if (typed) {
+            BasicTextField(
+                // an empty field for zero, so the first digit typed is the amount
+                value = if (value == 0) "" else value.toString(),
+                onValueChange = { text -> onChange((text.filter(Char::isDigit).take(6).toIntOrNull() ?: 0).coerceAtMost(max)) },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                textStyle = MaterialTheme.typography.titleMedium.copy(
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center,
+                    color = MaterialTheme.colorScheme.onSurface,
+                ),
+                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                modifier = Modifier
+                    .width(44.dp)
+                    .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(8.dp))
+                    .padding(vertical = 6.dp)
+                    .semantics { contentDescription = "amount" },
+                decorationBox = { field ->
+                    Box(contentAlignment = Alignment.Center) {
+                        if (value == 0) Text("0", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        field()
+                    }
+                },
+            )
+        } else Text(
             value.toString(),
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.Bold,

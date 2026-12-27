@@ -145,6 +145,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
@@ -425,6 +426,11 @@ fun GameScreen(onQuit: () -> kotlin.Unit, onOpenForum: (GameThread) -> kotlin.Un
     var topOverlayHeight by remember { mutableStateOf(0.dp) }
     /** The calculator waits for a tap on the map that chooses its territory. */
     var calcPicking by remember { mutableStateOf(false) }
+    /** The calculator is put away to look at the map; its setup waits in [calcState]. */
+    var calcViewing by remember { mutableStateOf(false) }
+    /** The calculator's own territory: tapping around the map while looking does not change it. */
+    var calcTerritory by remember(session) { mutableStateOf<String?>(null) }
+    val calcState = remember(session) { BattleCalcState() }
     // edit mode needs an engine that takes edits: this device's (local and forum games) or the server's; never a replay or a spectator
     val online = session is OnlineSession
     val editSession = session.takeIf { it is LocalSession || (online && !spectating) }
@@ -474,8 +480,27 @@ fun GameScreen(onQuit: () -> kotlin.Unit, onOpenForum: (GameThread) -> kotlin.Un
     /** The tab the game info page opens on; null for its default. */
     var gameInfoTab by remember { mutableStateOf<String?>(null) }
     var showMoves by remember { mutableStateOf(false) }
-    /** The purchase, politics and action screens can be put away to look at the map while the phase stays open. */
-    var dialogHidden by remember(pending) { mutableStateOf(pending is PurchaseRequest) }
+    /** Every question of the engine can be put away to look at the map while it stays open. */
+    val dialogHiddenState = remember(pending) { mutableStateOf(pending is PurchaseRequest) }
+    var dialogHidden by dialogHiddenState
+    // a question put away shows the map with its "Answer" button: the pages lying over the map go too
+    // (the calculator keeps its setup). Not the purchase, which starts put away.
+    LaunchedEffect(dialogHidden) {
+        if (dialogHidden && pending != null && pending !is PurchaseRequest) {
+            // also a calculator waiting for its territory: the next tap is a look, not that choice
+            if (showCalc || calcPicking) {
+                showCalc = false
+                calcPicking = false
+                calcViewing = true
+            }
+            gameNotes = null
+            showSettings = false
+            showGameSettings = false
+            showPlayers = false
+            showOrders = false
+            showChat = false
+        }
+    }
     val purchaseCounts = remember(pending) { mutableStateMapOf<ProductionRule, Int>() }
     /** Route of a move from the undo list shown on the map until the next tap. */
     var previewRoute by remember(session) { mutableStateOf<List<String>>(emptyList()) }
@@ -797,10 +822,7 @@ fun GameScreen(onQuit: () -> kotlin.Unit, onOpenForum: (GameThread) -> kotlin.Un
                     }
                 }
             }
-            is SelectTerritoryRequest -> {
-                if (request.candidates.contains(territory)) request.complete(Optional.of(territory))
-                else toast("$name is not a valid choice")
-            }
+            // a territory question put away to look at the map: a tap only looks, the dialog answers
             else -> selectedTerritory = name
         }
     }
@@ -836,6 +858,8 @@ fun GameScreen(onQuit: () -> kotlin.Unit, onOpenForum: (GameThread) -> kotlin.Un
         if (calcPicking) {
             // the tap chooses the calculator's territory and brings the calculator back
             selectedTerritory = name
+            calcTerritory = name
+            calcState.fresh()
             calcPicking = false
             showCalc = true
             return
@@ -869,10 +893,6 @@ fun GameScreen(onQuit: () -> kotlin.Unit, onOpenForum: (GameThread) -> kotlin.Un
                 }
                 selectedTerritory = name
                 if (territory == from) movePlan = null
-            }
-            is SelectTerritoryRequest -> {
-                if (request.candidates.contains(territory)) request.complete(Optional.of(territory))
-                else toast("$name is not a valid choice")
             }
             is PlaceRequest -> openUnitMenu(territory)
             else -> selectedTerritory = name
@@ -1067,6 +1087,7 @@ fun GameScreen(onQuit: () -> kotlin.Unit, onOpenForum: (GameThread) -> kotlin.Un
         is PickTerritoryAndUnitsRequest -> request.territories.map { it.name }.toSet()
         is ScrambleRequest -> (request.options.map { it.from.name } + request.scrambleTo.name).toSet()
         is KamikazeRequest -> request.targets.keys.map { it.name }.toSet()
+        is RepairRequest -> request.items.map { it.territory }.toSet()
         else -> replayIndex?.let { replayList.getOrNull(it)?.route?.toSet() } ?: emptySet()
     }
     val selectedUnitSet = remember(moveUnits) { moveUnits.toHashSet() }
@@ -1292,7 +1313,8 @@ fun GameScreen(onQuit: () -> kotlin.Unit, onOpenForum: (GameThread) -> kotlin.Un
                     return@DropdownMenu
                 }
                 // the one used most comes first, far from the ones that end the game
-                Entry("Battle calculator") { showCalc = true }
+                // a fresh start: the units are read as they stand now (only a look at the map keeps the setup)
+                Entry("Battle calculator") { calcViewing = false; calcTerritory = selectedTerritory; calcState.fresh(); showCalc = true }
                 Entry("Game info") { openGameInfo() }
                 Entry(if (showDetails) "Hide details panel" else "Show details panel") { showDetails = !showDetails }
                 Entry("Save game") { showSaveDialog = true }
@@ -1543,7 +1565,8 @@ fun GameScreen(onQuit: () -> kotlin.Unit, onOpenForum: (GameThread) -> kotlin.Un
                 // action row only holds buttons in the move, place, purchase, politics, user action
                 // and end turn phases.
                 val actionsBelow = pending is MoveRequest || pending is PlaceRequest || pending is PurchaseRequest ||
-                    pending is PoliticsRequest || pending is UserActionRequest || pending is EndTurnRequest
+                    pending is PoliticsRequest || pending is UserActionRequest || pending is EndTurnRequest ||
+                    (dialogHidden && pending != null) // the "Answer" button of a question put away
                 BoxWithConstraints(
                     Modifier
                         .align(Alignment.TopCenter)
@@ -1555,7 +1578,9 @@ fun GameScreen(onQuit: () -> kotlin.Unit, onOpenForum: (GameThread) -> kotlin.Un
                             bottom = edgeBottom + if (actionsBelow) 60.dp else 8.dp,
                         ),
                 ) {
+                    val battleAsks = casualtyRequest != null || battleQuestion != null
                     CompositionLocalProvider(LocalAskOpponent provides askOpponent) { BattleWindow(
+                        onShowMap = if (battleAsks) ({ dialogHidden = true }) else null,
                         battle = currentBattle,
                         images = images,
                         compact = landscape,
@@ -1567,7 +1592,10 @@ fun GameScreen(onQuit: () -> kotlin.Unit, onOpenForum: (GameThread) -> kotlin.Un
                         strengths = battleStrengths,
                         colorOf = { name -> runCatching { Color(session.mapData.getPlayerColor(name).rgb) }.getOrNull() },
                         onDismiss = { hiddenBattleId = currentBattle.id },
-                        modifier = Modifier.align(Alignment.TopCenter).heightIn(max = maxHeight),
+                        modifier = Modifier.align(Alignment.TopCenter).heightIn(max = maxHeight)
+                            // put away to look at the map: measured but not placed, so it is neither drawn nor
+                            // touched, and stays composed with the losses chosen so far
+                            .then(if (battleAsks && dialogHidden) Modifier.layout { m, c -> m.measure(c); layout(0, 0) {} } else Modifier),
                     ) }
                 }
             }
@@ -1580,6 +1608,17 @@ fun GameScreen(onQuit: () -> kotlin.Unit, onOpenForum: (GameThread) -> kotlin.Un
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
+                // the way back to a calculator put away to look at the map; the X gives its setup up
+                if (calcViewing && !calcPicking) {
+                    OverlayChip {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            TextButton(onClick = { calcViewing = false; showCalc = true }) { Text("Back to calculator") }
+                            IconButton(onClick = { calcViewing = false }, modifier = Modifier.size(28.dp)) {
+                                Icon(Icons.Filled.Close, contentDescription = "close calculator", modifier = Modifier.size(18.dp))
+                            }
+                        }
+                    }
+                }
                 onlineState?.let { state ->
                     OverlayChip { Text(state, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.error) }
                 }
@@ -1730,6 +1769,7 @@ fun GameScreen(onQuit: () -> kotlin.Unit, onOpenForum: (GameThread) -> kotlin.Un
                         onQuit = leaveFinished,
                         movesCount = madeMoves.size,
                         onOpenDialog = { dialogHidden = false },
+                        questionHidden = dialogHidden,
                         iconOnly = !landscape,
                         openingEndTurn = openingEndTurn,
                     )
@@ -1926,9 +1966,11 @@ fun GameScreen(onQuit: () -> kotlin.Unit, onOpenForum: (GameThread) -> kotlin.Un
         BattleCalcScreen(
             session = session,
             images = images,
-            territoryName = selectedTerritory,
+            territoryName = calcTerritory,
             attackerName = calcAttacker ?: status.playerName,
+            state = calcState,
             onBack = { showCalc = false },
+            onViewMap = { showCalc = false; calcViewing = true },
             onPickOnMap = { showCalc = false; calcPicking = true },
             onAttacker = { calcAttacker = it },
         )
@@ -1990,7 +2032,7 @@ fun GameScreen(onQuit: () -> kotlin.Unit, onOpenForum: (GameThread) -> kotlin.Un
     }
 
     // dialogs driven by engine questions; those that must be answered offer "Ask opponent" in a forum game
-    CompositionLocalProvider(LocalAskOpponent provides askOpponent) {
+    CompositionLocalProvider(LocalAskOpponent provides askOpponent, LocalMapPeek provides dialogHiddenState) {
     when (val request = pending) {
         is PurchaseRequest -> {
             val capacity = remember(request) { MoveHelper.placementCapacity(session, request.player) }
@@ -2523,6 +2565,8 @@ private fun PhaseActions(
     movesCount: Int = 0,
     /** Brings back a purchase, politics or action screen put away to look at the map. */
     onOpenDialog: () -> kotlin.Unit = {},
+    /** A question of the engine is put away to look at the map: a button brings it back. */
+    questionHidden: Boolean = false,
     /** Set while the map shows the past: the desktop's "Show Current Game" replaces the phase buttons. */
     onBackToGame: (() -> kotlin.Unit)? = null,
     /** Clear, Undo and Done as symbols only, for the narrow portrait screen. */
@@ -2609,7 +2653,12 @@ private fun PhaseActions(
                 modifier = buttonModifier,
             ) { ButtonLabel(Icons.Filled.Flag, openingEndTurn ?: "End turn") }
         }
-        else -> {}
+        null -> {}
+        else -> if (questionHidden) {
+            Button(onClick = onOpenDialog, contentPadding = compactPadding, modifier = buttonModifier) {
+                ButtonLabel(Icons.AutoMirrored.Filled.ArrowBack, "Answer")
+            }
+        }
     }
 }
 

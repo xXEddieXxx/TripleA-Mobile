@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -22,7 +23,16 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material.icons.filled.Map
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.foundation.layout.Box
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.LocalContentColor
+import games.strategy.triplea.Properties
+import games.strategy.triplea.delegate.battle.BattleDelegate
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -68,10 +78,38 @@ import org.triplea.mobile.app.game.GameSession
 import org.triplea.mobile.app.render.ImageCache
 
 /** A unit type of one nation, the key of the count tables. */
-private data class Side(val owner: GamePlayer, val type: UnitType)
+internal data class Side(val owner: GamePlayer, val type: UnitType)
+
+/**
+ * What the calculator holds: kept by the game screen, so a look at the map loses nothing.
+ */
+internal class BattleCalcState {
+    val attacking = mutableStateMapOf<UnitType, Int>()
+    /** The defending nations in order; the first is the one the engine treats as the defender. */
+    val defenders = mutableStateListOf<GamePlayer>()
+    val defending = mutableStateMapOf<Side, Int>()
+    var outcome by mutableStateOf<CalcOutcome?>(null)
+    var keepLandUnit by mutableStateOf(false)
+    var amphibious by mutableStateOf(false)
+    /** Territory and attacker the units were read for; null or anything else reads them anew. */
+    var loadedFor: List<String?>? = null
+    /** The attacker of the setup: a turn that passes during a look at the map must not replace it. */
+    var attacker: String? = null
+
+    /** Opened anew (menu, another territory): the units are read as they stand now, for the nation given then. */
+    fun fresh() {
+        loadedFor = null
+        attacker = null
+        // at once, not when the new units are read: the old ones must not show under the new territory
+        attacking.clear(); defenders.clear(); defending.clear()
+        outcome = null
+        keepLandUnit = false
+        amphibious = false
+    }
+}
 
 /** What one simulated battle setup produced, reduced to what the screen shows. */
-private class CalcOutcome(
+internal class CalcOutcome(
     val attackerWin: Double,
     val defenderWin: Double,
     val draw: Double,
@@ -91,12 +129,15 @@ private class CalcOutcome(
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-fun BattleCalcScreen(
+internal fun BattleCalcScreen(
     session: GameSession,
     images: ImageCache,
     territoryName: String?,
     attackerName: String,
+    state: BattleCalcState,
     onBack: () -> kotlin.Unit,
+    /** Puts the calculator away to look at the map; everything entered stays. */
+    onViewMap: () -> kotlin.Unit,
     /** Closes the calculator so the next tap on the map chooses its territory. */
     onPickOnMap: () -> kotlin.Unit,
     /** The attacking nation chosen here, so it survives a trip to the map. */
@@ -106,7 +147,7 @@ fun BattleCalcScreen(
     val scope = rememberCoroutineScope()
     val players = remember(data) { data.playerList.players.filter { !it.isNull } }
     val territory = remember(territoryName) { territoryName?.let { data.map.getTerritoryOrNull(it) } }
-    var attacker by remember { mutableStateOf(players.firstOrNull { it.name == attackerName } ?: players.first()) }
+    var attacker by remember { mutableStateOf(players.firstOrNull { it.name == (state.attacker ?: attackerName) } ?: players.first()) }
     fun hostile(p: GamePlayer) = p != attacker && !p.isNull && !data.relationshipTracker.isAllied(attacker, p)
 
     // the unit types each side may bring: everything that can fight, in the purchase order
@@ -115,13 +156,16 @@ fun BattleCalcScreen(
             .filter { runCatching { !it.unitAttachment.isInfrastructure }.getOrDefault(false) }
             .sortedWith(compareBy<UnitType> { val ua = it.unitAttachment; if (ua.isAir) 1 else if (ua.isSea) 2 else 0 }.thenBy { it.name })
     }
-    val attacking = remember { mutableStateMapOf<UnitType, Int>() }
-    /** The defending nations in order; the first is the one the engine treats as the defender. */
-    val defenders = remember { mutableStateListOf<GamePlayer>() }
-    val defending = remember { mutableStateMapOf<Side, Int>() }
+    val attacking = state.attacking
+    val defenders = state.defenders
+    val defending = state.defending
+    var outcome by state::outcome
 
     // the territory decides the setup: the attacker's units against everything hostile in it
     LaunchedEffect(territory, attacker) {
+        // names only: an online game replaces its data, and unit types and nations compare by name
+        val loadKey = listOf(territory?.name, attacker.name)
+        if (state.loadedFor == loadKey) return@LaunchedEffect
         val setup = withContext(Dispatchers.Default) {
             data.acquireReadLock().use {
                 val units = territory?.units?.toList().orEmpty().filter { !Matches.unitIsInfrastructure().test(it) }
@@ -137,19 +181,21 @@ fun BattleCalcScreen(
         attacking.clear(); attacking.putAll(setup.first)
         defenders.clear(); defenders.addAll(setup.second)
         defending.clear(); defending.putAll(setup.third)
+        outcome = null
+        state.loadedFor = loadKey
     }
-    LaunchedEffect(attacker) { onAttacker(attacker.name) }
+    LaunchedEffect(attacker) { state.attacker = attacker.name }
 
     val calculator = remember(data) { BattleCalculator(data) }
     DisposableEffect(calculator) { onDispose { runCatching { calculator.cancel() } } }
     var running by remember { mutableStateOf(false) }
     var job by remember { mutableStateOf<Job?>(null) }
-    var outcome by remember { mutableStateOf<CalcOutcome?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var runs by remember { mutableIntStateOf(200) }
     var side by remember { mutableIntStateOf(0) }
     var pickAttacker by remember { mutableStateOf(false) }
     var pickDefenders by remember { mutableStateOf(false) }
+    var optionsMenu by remember { mutableStateOf(false) }
 
     fun run() {
         val t = territory ?: return
@@ -168,7 +214,20 @@ fun BattleCalcScreen(
                     val defendUnits = ArrayList<Unit>()
                     defending.forEach { (key, n) -> if (n > 0) defendUnits += key.type.create(n, key.owner) }
                     val effects = data.acquireReadLock().use { TerritoryEffectHelper.getEffects(t) }
-                    val results: AggregateResults = calculator.calculate(attacker, defender, t, attackUnits, defendUnits, emptyList(), effects, false, runs)
+                    // the desktop's "Land battle": ships that can bombard fire once from the sea and stay out of the fight
+                    var bombarding: List<Unit> = emptyList()
+                    if (!t.isWater) {
+                        bombarding = attackUnits.filter { Matches.unitCanBombard(attacker).test(it) }
+                        attackUnits.removeAll(bombarding.toSet())
+                        val landUnits = attackUnits.count { Matches.unitIsLand().test(it) }
+                        if (Properties.getShoreBombardPerGroundUnitRestricted(data.properties) && landUnits < bombarding.size) {
+                            bombarding = bombarding.toMutableList().also { BattleDelegate.sortUnitsToBombard(it) }.take(landUnits)
+                        }
+                        check(attackUnits.isNotEmpty()) { "Ships only bombard a land territory: add land or air units." }
+                    }
+                    calculator.setKeepOneAttackingLandUnit(!t.isWater && state.keepLandUnit)
+                    calculator.setAmphibious(!t.isWater && state.amphibious)
+                    val results: AggregateResults = calculator.calculate(attacker, defender, t, attackUnits, defendUnits, bombarding, effects, false, runs)
                     fun left(units: Collection<Unit>) = units.groupingBy { Side(it.owner, it.type) }.eachCount().entries
                         .sortedWith(compareBy<Map.Entry<Side, Int>> { it.key.owner.name }.thenBy { it.key.type.name })
                         .map { it.key to it.value }
@@ -186,7 +245,7 @@ fun BattleCalcScreen(
                 }
             }
             running = false
-            result.onSuccess { outcome = it }.onFailure { error = it.message ?: "The calculation failed." }
+            result.onSuccess { outcome = it }.onFailure { outcome = null; error = it.message ?: "The calculation failed." }
         }
     }
 
@@ -197,10 +256,39 @@ fun BattleCalcScreen(
             TopAppBar(
                 title = { Text("Battle calculator") },
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "back") } },
+                actions = {
+                    // the desktop's options of a land battle, behind one icon; a sea battle has neither
+                    if (territory?.isWater == false) Box {
+                        // not while a calculation runs: its result would not match what is ticked then
+                        IconButton(onClick = { optionsMenu = true }, enabled = !running) {
+                            Icon(
+                                Icons.Filled.Tune,
+                                contentDescription = "battle options",
+                                // coloured while one is on: the menu hides what is set
+                                tint = if (!running && (state.amphibious || state.keepLandUnit)) MaterialTheme.colorScheme.primary else LocalContentColor.current,
+                            )
+                        }
+                        // stays open after a tap, so both can be set in one go
+                        DropdownMenu(expanded = optionsMenu && !running, onDismissRequest = { optionsMenu = false }) {
+                            DropdownMenuItem(
+                                text = { Text("Amphibious attack") },
+                                leadingIcon = { Checkbox(checked = state.amphibious, onCheckedChange = null) },
+                                onClick = { state.amphibious = !state.amphibious; outcome = null },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Keep one land unit") },
+                                leadingIcon = { Checkbox(checked = state.keepLandUnit, onCheckedChange = null) },
+                                onClick = { state.keepLandUnit = !state.keepLandUnit; outcome = null },
+                            )
+                        }
+                    }
+                    IconButton(onClick = onViewMap) { Icon(Icons.Filled.Map, contentDescription = "show map") }
+                },
             )
         },
     ) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
+        // above the keyboard, so the amount being typed stays in view
+        Column(Modifier.fillMaxSize().padding(padding).imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
             // ---- where (from the map), and who against whom
             OutlinedButton(onClick = onPickOnMap, modifier = Modifier.fillMaxWidth()) {
                 Text(territory?.name ?: "Tap a territory on the map", maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
@@ -285,7 +373,8 @@ fun BattleCalcScreen(
                         title = p.name,
                         emphasized = p == attacker,
                         leading = { NationFlag(images, p.name, size = 28.dp) },
-                        onClick = { attacker = p; outcome = null; pickAttacker = false },
+                        // only a nation picked here holds for the turn, not one restored after a look at the map
+                        onClick = { attacker = p; onAttacker(p.name); outcome = null; pickAttacker = false },
                     )
                 }
             }
@@ -329,6 +418,7 @@ private fun UnitCountRow(type: UnitType, owner: GamePlayer, attack: Boolean, val
         max = 99,
         onChange = { onChange(it.coerceIn(0, 99)) },
         leading = { UnitIcon(images, type, owner, size = 30) },
+        typed = true,
     )
 }
 

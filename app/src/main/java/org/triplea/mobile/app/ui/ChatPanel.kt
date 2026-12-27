@@ -37,6 +37,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.runtime.MutableFloatState
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
@@ -225,6 +226,30 @@ private val CHAT_SHEET_TIGHT = 280.dp
 private val CHAT_SHEET_FLICK = 400.dp
 
 /**
+ * The drag of a chat's handle, for the game's chat and the lobby's alike: [height] follows the finger and on
+ * release settles on the nearest of closed, [half] and [full]; a flick goes on to the next one in its direction.
+ */
+@Composable
+internal fun Modifier.chatHandleDrag(height: MutableFloatState, half: Float, full: Float, onClosed: () -> kotlin.Unit = {}): Modifier {
+    val flick = with(LocalDensity.current) { CHAT_SHEET_FLICK.toPx() }
+    return draggable(
+        rememberDraggableState { delta -> height.floatValue = (height.floatValue.coerceAtMost(full) - delta).coerceIn(0f, full) },
+        Orientation.Vertical,
+        onDragStopped = { velocity ->
+            val stops = listOf(0f, half, full)
+            val from = height.floatValue
+            val target = when {
+                velocity > flick -> stops.lastOrNull { it < from } ?: 0f
+                velocity < -flick -> stops.firstOrNull { it > from } ?: full
+                else -> stops.minBy { abs(it - from) }
+            }
+            animate(from, target) { value, _ -> height.floatValue = value }
+            if (target == 0f) onClosed()
+        },
+    )
+}
+
+/**
  * The chat over the running game: the handle drags it taller, shorter or away, a tap on the handle or the arrow closes
  * it. The map around it stays in sight and in use.
  * Drawn in the game's own window, not a ModalBottomSheet: a sheet's window got no keyboard insets in the fullscreen
@@ -238,8 +263,8 @@ internal fun GameChatSheet(channel: String, me: String, onClose: () -> kotlin.Un
         val tight = maxHeight < CHAT_SHEET_TIGHT
         val full = constraints.maxHeight * if (tight) 1f else CHAT_SHEET_FULL
         val half = with(density) { CHAT_SHEET_HEIGHT.toPx() }.coerceAtMost(full)
-        val flick = with(density) { CHAT_SHEET_FLICK.toPx() }
-        var height by remember { mutableFloatStateOf(half) }
+        val heightState = remember { mutableFloatStateOf(half) }
+        val height by heightState
         // the keyboard or a rotation leaves less room; what was chosen comes back with the room
         val shown = height.coerceAtMost(full)
         Surface(
@@ -253,20 +278,7 @@ internal fun GameChatSheet(channel: String, me: String, onClose: () -> kotlin.Un
             Column {
                 Box(
                     Modifier.fillMaxWidth().height(32.dp)
-                        .draggable(
-                            rememberDraggableState { delta -> height = (height.coerceAtMost(full) - delta).coerceIn(0f, full) },
-                            Orientation.Vertical,
-                            onDragStopped = { velocity ->
-                                val stops = listOf(0f, half, full)
-                                val target = when {
-                                    velocity > flick -> stops.lastOrNull { it < height } ?: 0f
-                                    velocity < -flick -> stops.firstOrNull { it > height } ?: full
-                                    else -> stops.minBy { abs(it - height) }
-                                }
-                                animate(height, target) { value, _ -> height = value }
-                                if (target == 0f) onClose()
-                            },
-                        )
+                        .chatHandleDrag(heightState, half, full, onClose)
                         .clickable(interactionSource = null, indication = null, onClickLabel = "close chat", onClick = onClose)
                         .semantics { contentDescription = "chat handle, drag to resize" },
                     contentAlignment = Alignment.Center,

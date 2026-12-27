@@ -41,6 +41,8 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material.icons.filled.Map
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -111,6 +113,8 @@ fun BattleWindow(
     onDismissHelp: () -> kotlin.Unit = {},
     /** Landscape phones: smaller tiles, tighter rows, losses next to the names, so nothing scrolls. */
     compact: Boolean = false,
+    /** Puts the window away to look at the map while a question of this battle waits; null when none does. */
+    onShowMap: (() -> kotlin.Unit)? = null,
 ) {
     var showLog by rememberSaveable { mutableStateOf(false) }
     var showHint by rememberSaveable { mutableStateOf(false) }
@@ -189,6 +193,7 @@ fun BattleWindow(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
+                if (onShowMap != null) IconButton(onClick = onShowMap) { Icon(Icons.Filled.Map, contentDescription = "show map") }
                 TextButton(onClick = { showHint = !showHint }, contentPadding = PaddingValues(horizontal = 10.dp)) {
                     Text(
                         "?",

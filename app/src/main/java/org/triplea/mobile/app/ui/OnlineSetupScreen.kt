@@ -88,6 +88,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -1075,20 +1079,35 @@ private fun InviteCodeRow(code: String) {
     }
 }
 
-/** The collapsed chat: the last message and the number of new ones; a tap unfolds the whole chat below it. */
+/**
+ * The collapsed chat: the last message and the number of new ones. A tap unfolds the chat below it and folds it
+ * again; like the game's chat, the bar drags it taller, shorter or shut, and the arrow steps to the next size.
+ */
 @Composable
 internal fun ChatBar(channel: String, me: String, onOpenProfile: (String) -> kotlin.Unit) {
     val chats by Social.chat.collectAsState()
     val blocked by Social.blocked.collectAsState()
     val messages = chats[channel].orEmpty().filter { it.username !in blocked }
     val last = messages.lastOrNull()
-    var open by remember { mutableStateOf(false) }
+    val density = LocalDensity.current
+    // what the screen leaves the open chat (rows above it, the keyboard), known once it is laid out
+    var room by remember { mutableFloatStateOf(Float.MAX_VALUE) }
+    val heightState = remember { mutableFloatStateOf(0f) }
+    var height by heightState
+    val open = height > 0f
+    // most of the screen, or the room there is; the height chosen comes back with the room, as in the game's chat.
+    // Closed, the last room counts for nothing: it may have been none (keyboard) and would keep the chat shut
+    val full = with(density) { (LocalConfiguration.current.screenHeightDp.dp * CHAT_FULL).toPx() }
+        .coerceAtMost(if (open) room else Float.MAX_VALUE)
+    val half = with(density) { CHAT_HEIGHT.toPx() }.coerceAtMost(full)
     val unread = rememberUnread(channel, me, open)
     Surface(
-        onClick = { open = !open },
+        onClick = { height = if (open) 0f else half },
         shape = RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp),
         color = MaterialTheme.colorScheme.surfaceVariant,
-        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(top = 8.dp),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(top = 8.dp)
+            // no drag while the keyboard leaves the chat next to no room: any move would shut it and drop what is typed
+            .then(if (full >= with(density) { 48.dp.toPx() }) Modifier.chatHandleDrag(heightState, half, full) else Modifier),
     ) {
         Row(Modifier.padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -1101,15 +1120,31 @@ internal fun ChatBar(channel: String, me: String, onOpenProfile: (String) -> kot
                 modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
             )
             if (unread > 0) Badge(Modifier.padding(end = 6.dp)) { Text("$unread") }
-            Icon(if (open) Icons.Filled.ExpandMore else Icons.Filled.ExpandLess, contentDescription = if (open) "close chat" else "open chat")
+            // the arrow steps up: closed, the opening height, the tall one; from there it closes
+            val tall = height >= full
+            IconButton(onClick = { height = if (tall) 0f else if (open) full else half }, modifier = Modifier.size(32.dp)) {
+                Icon(if (tall) Icons.Filled.ExpandMore else Icons.Filled.ExpandLess, contentDescription = if (tall) "close chat" else if (open) "larger chat" else "open chat")
+            }
         }
     }
     // shortcut: unfolds in the screen instead of a bottom sheet, whose window got no keyboard insets (the
     // keyboard hid the text field); the nation list above shrinks while it is open
-    if (open) ChatPanel(channel, me, Modifier.fillMaxWidth().height(CHAT_HEIGHT), onOpenProfile = onOpenProfile)
+    if (open) ChatPanel(
+        channel,
+        me,
+        Modifier.fillMaxWidth().layout { measurable, constraints ->
+            room = constraints.maxHeight.toFloat()
+            val shown = height.coerceAtMost(full).toInt().coerceAtMost(constraints.maxHeight)
+            val placeable = measurable.measure(constraints.copy(minHeight = shown, maxHeight = shown))
+            layout(placeable.width, placeable.height) { placeable.place(0, 0) }
+        },
+        onOpenProfile = onOpenProfile,
+    )
 }
 
+/** The height the lobby's chat opens with, and how much of the screen it takes at its tallest. */
 private val CHAT_HEIGHT = 240.dp
+private const val CHAT_FULL = 0.7f
 
 /** The creator's accepted friends, those online first; [current] is picked now; picking one invites them unless they are in [game] already. */
 @Composable

@@ -61,6 +61,7 @@ import androidx.compose.ui.Alignment
 import androidx.activity.compose.BackHandler
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -71,7 +72,11 @@ import android.graphics.BitmapFactory
 import java.nio.file.Path
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -204,6 +209,7 @@ fun UnitPickerDialog(spec: UnitPickerSpec, images: ImageCache?) {
         title = spec.title,
         subtitle = spec.message.takeIf { it.isNotBlank() },
         onDismiss = spec.onCancel,
+        mapPeek = true, // its X answers "none", so looking at the map needs its own button
         status = if (unlimited) "$total selected" else "$total of ${spec.max} selected",
         statusColor = if (total > 0) MaterialTheme.colorScheme.primary else null,
         buttons = {
@@ -242,6 +248,7 @@ fun ConfirmDialog(request: ConfirmRequest) {
         title = request.title,
         // a yes/no question gets an explicit X (no) next to the check instead of the close X
         onDismiss = if (request.okOnly) ({ request.complete(true) }) else null,
+        mapPeek = true, // a warning (aircraft that cannot land): where they stand is on the map
         buttons = {
             if (!request.okOnly) {
                 IconButton(onClick = { request.complete(false) }) { Icon(Icons.Filled.Close, contentDescription = "no") }
@@ -1339,8 +1346,45 @@ fun MessageDialog(title: String, text: String, images: List<Path> = emptyList(),
     ) {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             images.forEach { MessagePicture(it) }
-            if (text.isNotBlank()) Text(text, style = MaterialTheme.typography.bodyLarge)
+            // the engine's reports (end of turn) open with their title again and are a sentence a line,
+            // which ran together as one block: there one paragraph a line, without that heading
+            val lines = remember(title, text) { text.lines().map { it.trim() }.filter { it.isNotEmpty() } }
+            if (lines.size > 1 && lines.first() == title) {
+                val muted = MaterialTheme.colorScheme.onSurfaceVariant
+                lines.drop(1).forEach { Text(reportLine(it, muted), style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(bottom = 4.dp)) }
+            } else {
+                messageLines(lines).forEach { Text(it, style = MaterialTheme.typography.bodyLarge) }
+            }
         }
+    }
+}
+
+/**
+ * A map's notification is broken by hand for the desktop's wide window ("their troops this / turn."),
+ * which leaves ragged lines on a phone: a line that starts in lower case goes on the line before.
+ */
+internal fun messageLines(lines: List<String>): List<String> {
+    val joined = ArrayList<String>()
+    for (line in lines.map { it.replace(Regex("\\s+"), " ") }) {
+        if (joined.isNotEmpty() && line.first().isLowerCase()) joined[joined.lastIndex] += " $line" else joined += line
+    }
+    return joined
+}
+
+// the engine's own sentence only (EndTurnDelegate, TriggerAttachment): a map's notification may start the same way
+private val ATTACHMENT_LINE = Regex("^(?:Objective|Trigger) (.+?): (.+ met a national objective for an additional .+)$")
+
+/**
+ * A line of the engine's report in up to three: an objective's name in bold ("Objective Germans 1
+ * Lebensraum: Germans met ..."), what happened, and what it leaves ("; end with 41 PUs") in [muted].
+ */
+internal fun reportLine(line: String, muted: Color): AnnotatedString {
+    val match = ATTACHMENT_LINE.find(line)
+    val sentence = match?.groupValues?.get(2) ?: line
+    return buildAnnotatedString {
+        if (match != null) withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(match.groupValues[1] + "\n") }
+        append(sentence.substringBefore("; "))
+        if ("; " in sentence) withStyle(SpanStyle(color = muted)) { append("\n" + sentence.substringAfter("; ")) }
     }
 }
 

@@ -345,8 +345,9 @@ fun RepairDialog(request: RepairRequest, images: ImageCache?) {
                 val current = counts[item] ?: 0
                 val perRepair = costText(item.rule.costs)
                 CountRow(
-                    title = "${item.unit.type.name} in ${item.territory}",
-                    subtitle = "${item.damage} damage · $perRepair per " + (if (item.pointsPerRepair == 1) "point" else "${item.pointsPerRepair} points"),
+                    // the territory alone on the first line: after the unit's name a long one was cut off
+                    title = item.territory,
+                    subtitle = "${item.unit.type.name} · ${item.damage} damage · $perRepair per " + (if (item.pointsPerRepair == 1) "point" else "${item.pointsPerRepair} points"),
                     value = current,
                     max = minOf(repairsNeeded(item), current + affordableMore(item)),
                     onChange = { counts[item] = it.coerceIn(0, repairsNeeded(item)) },
@@ -381,7 +382,6 @@ fun ScrambleDialog(request: ScrambleRequest, images: ImageCache?) {
 
     AppDialog(
         title = "Scramble to ${request.scrambleTo.name}?",
-        subtitle = "Aircraft at nearby air bases can take off and defend ${request.scrambleTo.name}. They return to their base after the battle.",
         onDismiss = null,
         status = if (total == 0) "No aircraft scramble" else "$total scrambling",
         statusColor = if (total > 0) MaterialTheme.colorScheme.primary else null,
