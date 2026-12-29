@@ -129,9 +129,13 @@ data class EndOfferAnswer(val accept: Boolean)
 /**
  * v6: the open offer to end a running game ([EndOfferRequest]): [by] made it, [accepted] said yes so far. It ends the
  * game once every other player still in it has accepted; one who declines, or [expiresAt] (epoch ms), ends the offer.
+ *
+ * v7, [edit]: the request to allow edit mode in the game instead ([GameInfoDto.editOffer]; [draw] says nothing then),
+ * made with POST /games/{id}/edit-offer (no body) and answered with an [EndOfferAnswer] to
+ * POST /games/{id}/edit-offer/answer. Paths of its own: a side that does not know it never takes it for an end of the game.
  */
 @Serializable
-data class EndOfferDto(val draw: Boolean, val by: String, val accepted: List<String> = emptyList(), val expiresAt: Long)
+data class EndOfferDto(val draw: Boolean, val by: String, val accepted: List<String> = emptyList(), val expiresAt: Long, val edit: Boolean = false)
 
 /**
  * A player's standing orders in one game: the answers out of turn when they are not asked (null: the
@@ -225,12 +229,14 @@ data class GameInfoDto(
     val options: Map<String, String> = emptyMap(),
     /** See [CreateGameRequest.autoCasualties]. */
     val autoCasualties: Boolean = true,
-    /** See [CreateGameRequest.editAutoAccept]. */
+    /** See [CreateGameRequest.editAutoAccept]. v7: also once the players of the running game have agreed on edit mode ([editOffer]). */
     val editAutoAccept: Boolean = false,
     /** v4: the creator's name for the game ([CreateGameRequest.title]); null: none, show [gameName]. */
     val title: String? = null,
     /** v6: the open offer to end this running game by agreement; null: none. */
     val endOffer: EndOfferDto? = null,
+    /** v7: the open request to allow edit mode in this running game ([EndOfferDto.edit]); null: none. All accepted: [editAutoAccept]. */
+    val editOffer: EndOfferDto? = null,
 )
 
 /**

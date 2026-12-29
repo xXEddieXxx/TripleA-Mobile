@@ -273,13 +273,10 @@ object Social {
                 if ((!invited || NotificationManagerCompat.from(context).areNotificationsEnabled()) && TurnCheckWorker.newInvitation(context, message.game.id, invited)) {
                     Notifications.invitation(context, message.game, me)
                 }
-                // an offer to end a game is pushed only to players without a connection too: this is the notice, once per offer
-                val offer = LobbyLists.endOfferToAnswer(message.game, me)
-                // the game on the screen shows its dialog instead
+                // an offer to end a game or to allow edit mode is pushed only to players without a connection too: this is
+                // the notice, once per offer. The game on the screen shows its dialog instead
                 val open = Notifications.inForeground() && (GameController.session as? OnlineSession)?.gameId == message.game.id
-                if (TurnCheckWorker.newEndOffer(context, message.game.id, offer?.expiresAt) && offer != null && !open) {
-                    TurnCheckWorker.showEndOffer(context, message.game, offer, me)
-                }
+                TurnCheckWorker.tellOffers(context, message.game, me, show = !open)
                 // a full buffer (64 behind) drops one: reload then, rather than show a list that is wrong
                 if (!_gameUpdates.tryEmit(message)) _lobbyVersion.update { it + 1 }
             }

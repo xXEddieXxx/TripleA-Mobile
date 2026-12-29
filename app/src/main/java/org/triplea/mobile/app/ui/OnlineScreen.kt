@@ -357,7 +357,8 @@ fun OnlineScreen(
             // what its notifications told is on the screen now: a later tap on one would open nothing (#109)
             Notifications.cancel(context, Notifications.TURNS, id)
             Notifications.cancel(context, Notifications.BATTLE, id)
-            Notifications.cancel(context, Notifications.BATTLE, "end:$id") // an offer to end it: the game screen asks
+            // an offer to end it or to allow edit mode: the game screen asks
+            for (edit in listOf(false, true)) Notifications.cancel(context, Notifications.BATTLE, TurnCheckWorker.prefixOf(edit) + id)
             onOpenGame()
         }
     }
@@ -1035,8 +1036,8 @@ private fun gameStatus(game: GameInfoDto, me: String, presence: Map<String, Bool
             turn.username == me -> "Your turn"
             else -> "${turn.username ?: displayName(turn.nation)} to move"
         }
-        // an open offer to end the game comes first: it wants an answer whoever is to move
-        listOfNotNull(game.endOffer?.let { LobbyLists.endOfferText(it, me) }, who, "away".takeIf { isAway(turn, me, presence) }, game.timeControl?.let(::paceLabel))
+        // an open offer (to end the game, to allow edit mode) comes first: it wants an answer whoever is to move
+        (LobbyLists.offers(game).map { LobbyLists.endOfferText(it, me) } + listOfNotNull(who, "away".takeIf { isAway(turn, me, presence) }, game.timeControl?.let(::paceLabel)))
             .joinToString(" · ")
     }.orEmpty()
     "lobby" -> {

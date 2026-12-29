@@ -274,6 +274,10 @@ internal object Samples {
             GameInfoDto.serializer(),
             lobbyGame.copy(status = "running", endOffer = EndOfferDto(draw = true, by = "alice", accepted = listOf("carol"), expiresAt = 1_800_259_200_000)),
         ),
+        RestSample(
+            GameInfoDto.serializer(),
+            lobbyGame.copy(status = "running", editOffer = EndOfferDto(draw = false, by = "alice", accepted = listOf("carol"), expiresAt = 1_800_259_200_000, edit = true)),
+        ),
         RestSample(CreateGameRequest.serializer(), CreateGameRequest("minimap", "Minimap", seats, options = mapOf("Low Luck" to "true", "Russians bid" to "12"))),
         RestSample(UpdateGameRequest.serializer(), UpdateGameRequest(options = mapOf("Low Luck" to "false"))),
         RestSample(GameInfoDto.serializer(), lobbyGame.copy(options = mapOf("Low Luck" to "true"))),

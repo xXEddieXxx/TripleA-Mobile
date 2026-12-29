@@ -142,8 +142,8 @@ class RemoteHumanUi(
     }
 
     /**
-     * Edit mode on needs the other players' consent (the link asks them) once per phase: a Done the engine takes back
-     * (aircraft that cannot land) switched it off and must not ask them again. Off, or on again, needs none. Null: done.
+     * Edit mode on needs the link's consent ([HostLink.editConsent]) once per phase: a Done the engine takes back
+     * (aircraft that cannot land) switched it off and must not ask again. Off, or on again, needs none. Null: done.
      */
     private fun editMode(on: Boolean): String? {
         val step = data.sequence.round to data.sequence.step

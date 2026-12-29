@@ -25,9 +25,9 @@ interface HostLink {
     fun notify(seat: String, note: Note)
 
     /**
-     * The player of [seat] wants edit mode on. Null when nothing stands against it: the game needs no consent, or every
-     * other human player was asked and accepted (this blocks like [ask]). Else the reason, for the player; a link
-     * that does not say otherwise refuses.
+     * The player of [seat] wants edit mode on. Null when nothing stands against it: the game needs no consent, or its
+     * players have agreed on edit mode (the server's stored request, #118: nobody is asked here, the game goes on). Else
+     * the reason, for the player; a link that does not say otherwise refuses.
      */
     fun editConsent(seat: String): String? = "Edit mode is not available in this game"
 }

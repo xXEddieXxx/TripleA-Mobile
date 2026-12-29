@@ -34,8 +34,12 @@ class TripleAMessagingService : FirebaseMessagingService() {
         }
         // the turn check need not tell it again
         if (channel == Notifications.INVITES) TurnCheckWorker.newInvitation(this, gameId, invited = true)
-        // an offer to end the game has the tag the app's own notice of it has (TurnCheckWorker.showEndOffer), apart from a battle question
-        val tag = if (message.data["kind"] == "end_offer") "end:$gameId" else gameId
+        // an offer to end the game or to allow edit mode has the tag the app's own notice of it has (TurnCheckWorker.tellOffers), apart from a battle question
+        val tag = when (message.data["kind"]) {
+            "end_offer" -> TurnCheckWorker.prefixOf(edit = false) + gameId
+            "edit_offer" -> TurnCheckWorker.prefixOf(edit = true) + gameId
+            else -> gameId
+        }
         Notifications.show(this, channel, tag, notification.title.orEmpty(), notification.body.orEmpty(), gameId)
     }
 

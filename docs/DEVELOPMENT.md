@@ -417,8 +417,9 @@ the game; a human seat on a phone is played through JSON messages (`protocol/`):
   read from the game data, moved with arrows; #84). "Game settings" in the same menu shows the lobby settings and
   every rule of the running game read-only (`GameSettingsPage`, #85), and the "Dice" tab of Game info the dice
   per player as the desktop's "Show Dice Stats", counted from the history's dice rolls so every device and a
-  loaded save agree (`DiceStats.kt`, #90, #98). Online the edit mode entry stands in the Multiplayer menu
-  ("Ask for edit mode", or "Edit mode" in a game that needs no consent; #98). A running game whose map is not on
+  loaded save agree (`DiceStats.kt`, #90, #98). Online the edit mode entry stands in the Multiplayer menu (#98):
+  "Edit mode" on the player's own move in a game that allows it, else "Ask for edit mode" at any time, a request
+  the other players answer like an offer to end the game (#118, see Edit mode). A running game whose map is not on
   the device offers the download when it is opened (`MissingMapDialog`, #99). "Confirm before ending a phase"
   decides for online games too (#108 took the separate online switch of #101 back); units left unplaced are
   asked about whatever it says. A game can end by agreement (#105, protocol v6): "Offer a draw" and "Ask to cancel
@@ -839,12 +840,23 @@ political relationships. It also lets the player move own units freely, without 
   with the next save. Limits and rules:
   - Only while the player's own move or placement question is open; purchase, politics and the
     turn end carry no edits online.
-  - Edit mode on needs every other human player to accept, once per phase (`HostLink.editConsent`: the server
-    asks them like a political offer out of turn, so their defender mode and window apply and no
-    answer declines), unless the lobby option "Edit mode without asking"
-    (`editAutoAccept`, default off) is set; a rated game always asks. A player the AI stands in
-    for (away) cannot accept, so the request is refused until they are back. A game unloaded while
-    it waits for the answer drops the request; the player asks again.
+  - The game must allow edit mode (`GameInfoDto.editAutoAccept`): by the lobby option "Edit mode without
+    asking" (default off, never in a rated game), or because its players agreed to it (#118, protocol v7).
+    They agree once per game with a stored request, like the offers to end a game (#105) and next to them:
+    "Ask for edit mode" in the Multiplayer menu posts it at any time (`ServerApi.offerEdit`), the game's info
+    carries it (`GameInfoDto.editOffer`, an `EndOfferDto` with `edit`), and the other players, also one the AI
+    stands in for while away, get the same dialog, games list line and notification (tag `edit:<gameId>`) and
+    answer with `ServerApi.answerEndOffer(edit = true)`. The game goes on meanwhile. Once all have accepted the
+    game allows edit mode for good, also a rated one, and the menu shows "Edit mode" on the player's own move;
+    one decline, a seat that changes hands or three days end the request. The agreement is told once: by a notice
+    in the open game to every player, else to the asking player by a notification (`TurnCheckWorker.tellOffers`
+    remembers the own request under `asked:<gameId>`, the open game brings that memory up to date; the server
+    pushes only without a connection). A request that
+    ended otherwise just disappears, like a declined offer to end the game. A player alone in the game gets it at
+    once, except in a rated game. Before #118 the engine asked the other players like a political offer out of
+    turn, once per phase, while the game waited: standing orders or a missed window declined it and an away
+    player refused it. `HostLink.editConsent` only says whether the game allows it now; for an app older than
+    v7, which still asks by switching edit mode on, the server stores the request and tells the player so.
   - The host switches edit mode off when the phase ends: battles in edit mode kill nothing, and
     the next player did not ask for it. The app therefore shows no edit-mode battle warnings online.
     A game the server resumes from a save taken in edit mode (restart, unload) goes on in it for

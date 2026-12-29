@@ -410,6 +410,23 @@ class ServerApiTest {
     }
 
     @Test
+    fun `a request for edit mode and its answer go to their own paths, never to the offer to end the game`() {
+        store.tokens = TokensDto("a1", "r1", 900, "alice")
+        val game = """{"id":"g1","mapName":"minimap","gameName":"Minimap","status":"running","seats":[],"version":1,"round":2,"step":null,""" +
+            """"currentPlayer":null,"editOffer":{"draw":false,"by":"alice","expiresAt":5,"edit":true}}"""
+        repeat(2) { server.enqueue(json(200, game)) }
+
+        assertThat(api.offerEdit("g1").editOffer).isEqualTo(EndOfferDto(draw = false, by = "alice", expiresAt = 5, edit = true))
+        api.answerEndOffer("g1", accept = true, edit = true)
+
+        assertThat(server.takeRequest().let { it.method to it.url.encodedPath }).isEqualTo("POST" to "/games/g1/edit-offer")
+        server.takeRequest().let {
+            assertThat(it.method to it.url.encodedPath).isEqualTo("POST" to "/games/g1/edit-offer/answer")
+            assertThat(it.body!!.utf8()).isEqualTo("""{"accept":true}""")
+        }
+    }
+
+    @Test
     fun `take over refused too early shows the server's message`() {
         store.tokens = TokensDto("a1", "r1", 900, "alice")
         server.enqueue(json(403, """{"error":"Too early"}"""))

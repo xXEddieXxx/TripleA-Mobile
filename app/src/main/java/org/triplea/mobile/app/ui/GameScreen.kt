@@ -191,6 +191,7 @@ import org.triplea.mobile.app.AppSettings
 import org.triplea.mobile.app.online.LobbyLists
 import org.triplea.mobile.app.online.OnlineSession
 import org.triplea.mobile.app.online.Social
+import org.triplea.mobile.app.online.TurnCheckWorker
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import org.triplea.mobile.app.OrientationMode
@@ -395,9 +396,14 @@ fun GameScreen(onQuit: () -> kotlin.Unit, onOpenForum: (GameThread) -> kotlin.Un
     var showResign by remember { mutableStateOf(false) }
     /** The own offer to end the online game that waits for its confirmation: true a draw, false cancelling it. */
     var endOffer by remember { mutableStateOf<Boolean?>(null) }
-    /** Another player's offer to end the game: its dialog was opened from the menu, or closed without an answer (the offer's expiry). */
-    var showEndOffer by remember { mutableStateOf(false) }
-    var endOfferPutOff by remember(session) { mutableStateOf<Long?>(null) }
+    /** The own request for edit mode in the online game (#118) waits for its confirmation. */
+    var askEdit by remember { mutableStateOf(false) }
+    /**
+     * Another player's offer (false: to end the game, true: to allow edit mode): its dialog was opened from the menu, or
+     * closed without an answer (the offer's kind and expiry).
+     */
+    var shownOffer by remember { mutableStateOf<Boolean?>(null) }
+    var offersPutOff by remember(session) { mutableStateOf(emptySet<Pair<Boolean, Long>>()) }
     var reportGame by remember { mutableStateOf(false) }
     var reportedPlayer by remember { mutableStateOf<String?>(null) }
     val me = AppSettings.tokens.tokens?.username.orEmpty()
@@ -604,6 +610,20 @@ fun GameScreen(onQuit: () -> kotlin.Unit, onOpenForum: (GameThread) -> kotlin.Un
         toastJob.value?.cancel()
         snackbarHostState.currentSnackbarData?.dismiss()
         toastJob.value = scope.launch { showBriefly(snackbarHostState, text) }
+    }
+
+    // the players agreed on edit mode while this screen is open: said to all of them (the server's push tells only the
+    // asking player, and only without a connection). null: not known yet, a game that allowed it from the start says nothing
+    var editAllowed by remember(session) { mutableStateOf<Boolean?>(null) }
+    LaunchedEffect(onlineInfo?.editAutoAccept) {
+        val now = onlineInfo?.editAutoAccept ?: return@LaunchedEffect
+        if (now && editAllowed == false) toast("Edit mode is allowed now")
+        editAllowed = now
+    }
+    // what this screen shows needs no notification later, also when the socket's update of the game was missed
+    LaunchedEffect(onlineInfo) {
+        val info = onlineInfo ?: return@LaunchedEffect
+        withContext(Dispatchers.IO) { TurnCheckWorker.tellOffers(askContext, info, me, show = false) }
     }
 
     fun clearSelection() {
@@ -1216,12 +1236,19 @@ fun GameScreen(onQuit: () -> kotlin.Unit, onOpenForum: (GameThread) -> kotlin.Un
         val target = editSession ?: return
         scope.launch {
             val error = withContext(Dispatchers.Default) { target.setEditMode(on) }
-            when {
-                error != null -> toast(error)
-                // online the server switches it, after the other players accepted: the next save shows it
-                !online -> then()
-                on && gameInfo?.editAutoAccept != true -> toast("Edit mode starts when the other players have accepted")
-            }
+            // online the server switches it: the next save shows it
+            if (error != null) toast(error) else if (!online) then()
+        }
+    }
+
+    /** Takes back the own offer to end the online game, or with [edit] the own request for edit mode. */
+    fun takeBackOffer(game: OnlineSession, edit: Boolean) {
+        scope.launch {
+            withContext(Dispatchers.IO) { runCatching { game.api.answerEndOffer(game.gameId, false, edit) } }
+                .onSuccess {
+                    infoReload++
+                    toast(if (edit) "Request taken back" else "Offer taken back")
+                }.onFailure { toast(it.message ?: it.javaClass.simpleName) }
         }
     }
 
@@ -1257,13 +1284,18 @@ fun GameScreen(onQuit: () -> kotlin.Unit, onOpenForum: (GameThread) -> kotlin.Un
                 if (session is OnlineSession) add("Players" to { if (gameInfo != null) showPlayers = true else toast("Loading players…") })
                 if (session is OnlineSession) add("Game settings" to { if (gameInfo != null) showGameSettings = true else toast("Loading the game…") })
                 // only where the open question can carry the switch to the server: the player's own move or placement
-                if (online && editSession != null && EditHelper.editAllowed(session, pending)) {
-                    val label = when {
-                        editMode -> "End edit mode"
-                        gameInfo?.editAutoAccept == true -> "Edit mode"
-                        else -> "Ask for edit mode"
+                if (online && editSession != null && EditHelper.editAllowed(session, pending) && (editMode || gameInfo?.editAutoAccept != false)) {
+                    // not known yet whether the game allows it: the switch would become a request on the server
+                    add((if (editMode) "End edit mode" else "Edit mode") to { if (editMode || gameInfo != null) switchEditMode(!editMode) else toast("Loading the game…") })
+                }
+                // a game that does not allow it yet: its players agree once, with a request that waits for them (#118)
+                if (session is OnlineSession && onlineInfo != null && !onlineInfo.editAutoAccept && !resigned) {
+                    val request = onlineInfo.editOffer
+                    when {
+                        request == null -> add("Ask for edit mode" to { askEdit = true })
+                        request.by == me -> add("Take back edit mode request" to { takeBackOffer(session, edit = true) })
+                        else -> add(LobbyLists.endOfferText(request, me) to { shownOffer = true })
                     }
-                    add(label to { switchEditMode(!editMode) })
                 }
                 if (session is OnlineSession && !spectating) {
                     add("Standing orders" to { showOrders = true })
@@ -1297,13 +1329,8 @@ fun GameScreen(onQuit: () -> kotlin.Unit, onOpenForum: (GameThread) -> kotlin.Un
                                 Entry("Offer a draw") { endOffer = true }
                                 Entry("Ask to cancel the game") { endOffer = false }
                             }
-                            offer.by == me -> Entry("Take back your offer") {
-                                scope.launch {
-                                    withContext(Dispatchers.IO) { runCatching { session.api.answerEndOffer(session.gameId, false) } }
-                                        .onSuccess { infoReload++; toast("Offer taken back") }.onFailure { toast(it.message ?: it.javaClass.simpleName) }
-                                }
-                            }
-                            else -> Entry(LobbyLists.endOfferText(offer, me)) { showEndOffer = true }
+                            offer.by == me -> Entry("Take back your offer") { takeBackOffer(session, edit = false) }
+                            else -> Entry(LobbyLists.endOfferText(offer, me)) { shownOffer = false }
                         }
                         DropdownMenuItem(
                             text = { Text("Give up", color = MaterialTheme.colorScheme.error) },
@@ -1930,8 +1957,8 @@ fun GameScreen(onQuit: () -> kotlin.Unit, onOpenForum: (GameThread) -> kotlin.Un
         }
     }
     if (session is OnlineSession) {
+        val alone = onlineInfo?.seats?.none { it.username != null && it.username != me && !it.resigned } == true
         endOffer?.let { draw ->
-            val alone = onlineInfo?.seats?.none { it.username != null && it.username != me && !it.resigned } == true
             OfferEndDialog(session, draw, alone, onDismiss = { endOffer = null }) {
                 endOffer = null
                 infoReload++
@@ -1939,17 +1966,28 @@ fun GameScreen(onQuit: () -> kotlin.Unit, onOpenForum: (GameThread) -> kotlin.Un
                 if (it.status == "running") toast("The other players are asked")
             }
         }
-        // another player's offer shows by itself once, and again from the menu
-        onlineInfo?.endOffer?.takeIf { it.by != me && !resigned && (showEndOffer || (me !in it.accepted && endOfferPutOff != it.expiresAt)) }?.let { offer ->
-            val close = {
-                showEndOffer = false
-                endOfferPutOff = offer.expiresAt
-            }
-            AnswerEndOfferDialog(session, offer, me, onDismiss = close) {
-                close()
-                infoReload++
-            }
+        if (askEdit) OfferEditDialog(session, alone, onDismiss = { askEdit = false }) {
+            askEdit = false
+            infoReload++
+            // with nobody else left it is allowed at once: the reloaded info says so
+            if (!it.editAutoAccept) toast("The other players are asked")
         }
+        // another player's offer shows by itself once, and again from the menu
+        onlineInfo?.takeIf { !resigned }?.let(LobbyLists::offers).orEmpty()
+            .firstOrNull { it.by != me && (shownOffer == it.edit || (me !in it.accepted && (it.edit to it.expiresAt) !in offersPutOff)) }?.let { offer ->
+                val close = {
+                    // the other offer's dialog, asked for from the menu, still follows
+                    if (shownOffer == offer.edit) shownOffer = null
+                    offersPutOff = offersPutOff + (offer.edit to offer.expiresAt)
+                }
+                // a dialog of its own per offer: the next one does not start with this one's error or wait
+                key(offer.edit, offer.expiresAt) {
+                    AnswerEndOfferDialog(session, offer, me, onDismiss = close) {
+                        close()
+                        infoReload++
+                    }
+                }
+            }
     }
     if (showSettings) FullScreenPage(onBack = { showSettings = false }) { SettingsScreen(onBack = { showSettings = false }) }
     selectedSnapshot?.takeIf { showEffects && (it.effects.isNotEmpty() || it.otherYield.isNotEmpty()) }?.let { t ->

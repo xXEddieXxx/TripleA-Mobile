@@ -37,16 +37,20 @@ internal object LobbyLists {
 
     fun invites(game: GameInfoDto, me: String) = invitedSeats(game, me).isNotEmpty()
 
-    /** One line on an open offer to end a game by agreement (#105): who offers what. */
+    /** One line on an open offer to end a game by agreement (#105) or to allow edit mode in it (#118): who offers what. */
     fun endOfferText(offer: EndOfferDto, me: String): String = when {
+        offer.edit -> if (offer.by == me) "You asked for edit mode" else "${offer.by} asks for edit mode"
         offer.by == me -> if (offer.draw) "You offered a draw" else "You asked to cancel the game"
         offer.draw -> "${offer.by} offers a draw"
         else -> "${offer.by} wants to cancel the game"
     }
 
-    /** The open offer to end [game] that [me], still playing it, has not answered. */
-    fun endOfferToAnswer(game: GameInfoDto, me: String): EndOfferDto? =
-        game.endOffer?.takeIf { it.by != me && me !in it.accepted && game.seats.any { seat -> seat.username == me && !seat.resigned } }
+    /** The open offers of [game]: to end it, and to allow edit mode. */
+    fun offers(game: GameInfoDto): List<EndOfferDto> = listOfNotNull(game.endOffer, game.editOffer)
+
+    /** The open offers of [game] that [me], still playing it, has not answered. */
+    fun offersToAnswer(game: GameInfoDto, me: String): List<EndOfferDto> =
+        offers(game).filter { it.by != me && me !in it.accepted && game.seats.any { seat -> seat.username == me && !seat.resigned } }
 
     private fun GameInfoDto.holds(me: String) = seats.any { it.username == me }
 

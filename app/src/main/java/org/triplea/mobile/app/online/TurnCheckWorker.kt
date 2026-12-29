@@ -16,7 +16,6 @@ import org.slf4j.LoggerFactory
 import org.triplea.mobile.app.AppSettings
 import org.triplea.mobile.app.game.GameController
 import org.triplea.mobile.app.push.PushPlatform
-import org.triplea.mobile.protocol.EndOfferDto
 import org.triplea.mobile.protocol.GameInfoDto
 
 /**
@@ -63,7 +62,7 @@ class TurnCheckWorker(context: Context, params: WorkerParameters) : Worker(conte
             val kept = senders?.filter { now[DM + it.username] == notified[DM + it.username] }.orEmpty()
             prefs.edit(commit = true) {
                 val waiting = turns.map { it.gameId }.toSet()
-                now.keys.filter { !it.startsWith(DM) && !it.startsWith(INVITE) && !it.startsWith(END) && it !in waiting }.forEach { remove(it) }
+                now.keys.filter { key -> key !in waiting && PREFIXES.none(key::startsWith) }.forEach { remove(it) }
                 turns.forEach { putLong(it.gameId, it.questionId) }
                 if (senders != null) {
                     val unread = senders.map { DM + it.username }.toSet()
@@ -88,16 +87,15 @@ class TurnCheckWorker(context: Context, params: WorkerParameters) : Worker(conte
                 // with push this device rang already (the system shows those without telling the app): no second sound
                 Notifications.invitation(applicationContext, it, me, silent = PushPlatform.currentToken(applicationContext) != null)
             }
-            // an offer to end a game (#105) wants an answer whoever is to move; an answered or ended one is forgotten
-            notified.keys.filter { it.startsWith(END) }.map { it.removePrefix(END) }.filter { id -> games.none { it.id == id } }
-                .forEach { newEndOffer(applicationContext, it, null) }
-            games.forEach { game ->
-                val offer = LobbyLists.endOfferToAnswer(game, me)
-                // the game on the screen shows its dialog instead
-                if (newEndOffer(applicationContext, game.id, offer?.expiresAt) && offer != null && game.id != playing) {
-                    showEndOffer(applicationContext, game, offer, me, silent = PushPlatform.currentToken(applicationContext) != null)
-                }
+            // an offer to end a game (#105) or to allow edit mode (#118) wants an answer whoever is to move; an answered or ended one is forgotten
+            for (edit in listOf(false, true)) {
+                val prefix = prefixOf(edit)
+                notified.keys.filter { it.startsWith(prefix) }.map { it.removePrefix(prefix) }.filter { id -> games.none { it.id == id } }
+                    .forEach { newEndOffer(applicationContext, it, null, edit) }
             }
+            notified.keys.filter { it.startsWith(ASKED) && games.none { game -> ASKED + game.id == it } }.forEach { flagChanged(applicationContext, it, on = false) }
+            // the game on the screen shows its dialog instead
+            games.forEach { tellOffers(applicationContext, it, me, show = it.id != playing, silent = PushPlatform.currentToken(applicationContext) != null) }
         }
         val names = games.orEmpty().associate { it.id to it.gameName }
         fresh.forEach {
@@ -123,6 +121,12 @@ class TurnCheckWorker(context: Context, params: WorkerParameters) : Worker(conte
         private const val INVITE = "invite:"
         /** Prefs key and notification tag prefix of a game whose offer to end it was shown. */
         private const val END = "end:"
+        /** The same for its request to allow edit mode. */
+        private const val EDIT = "edit:"
+        /** Prefs key prefix of a game in which the user's own request for edit mode is open. */
+        private const val ASKED = "asked:"
+        /** Every key that is not a game whose turn was told. */
+        private val PREFIXES = listOf(DM, INVITE, END, EDIT, ASKED)
         /** Guards the check's read-compare-write of the prefs against markRead and stop. */
         private val LOCK = Any()
 
@@ -145,33 +149,58 @@ class TurnCheckWorker(context: Context, params: WorkerParameters) : Worker(conte
             synchronized(LOCK) { context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit(commit = true) { remove(DM + username) } }
         }
 
+        /** Prefs key and notification tag prefix of a game's offer to end it, or with [edit] of its request for edit mode. */
+        fun prefixOf(edit: Boolean) = if (edit) EDIT else END
+
         /**
-         * Remembers the offer to end game [gameId] the user has to answer, by its expiry [expiresAt] (null: none); true if
-         * there is one and it was not known yet. One memory for the socket's notice and this check: each offer is told once.
+         * Remembers the offer to end game [gameId] (with [edit]: to allow edit mode in it) the user has to answer, by its
+         * expiry [expiresAt] (null: none); true if there is one and it was not known yet. One memory for the socket's notice
+         * and this check: each offer is told once.
          */
-        fun newEndOffer(context: Context, gameId: String, expiresAt: Long?): Boolean = synchronized(LOCK) {
+        private fun newEndOffer(context: Context, gameId: String, expiresAt: Long?, edit: Boolean): Boolean = synchronized(LOCK) {
+            val key = prefixOf(edit) + gameId
             val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            val known = prefs.getLong(END + gameId, 0).takeIf { it != 0L }
+            val known = prefs.getLong(key, 0).takeIf { it != 0L }
             // logged out meanwhile: stop() cleared the prefs
             if (AppSettings.tokens.tokens == null || known == expiresAt) return false
-            prefs.edit(commit = true) { if (expiresAt != null) putLong(END + gameId, expiresAt) else remove(END + gameId) }
+            prefs.edit(commit = true) { if (expiresAt != null) putLong(key, expiresAt) else remove(key) }
             // answered, taken back or dropped: its notification has nothing left to open
             // shortcut: a push shown while the app was closed is not known here and stays until tapped; cancel on every null if that bothers
-            if (expiresAt == null) Notifications.cancel(context, Notifications.BATTLE, END + gameId)
+            if (expiresAt == null) Notifications.cancel(context, Notifications.BATTLE, key)
             expiresAt != null
         }
 
-        /** The notification of another player's [offer] to end [game]; a tap opens the game, where it is answered. */
-        fun showEndOffer(context: Context, game: GameInfoDto, offer: EndOfferDto, me: String, silent: Boolean = false) =
-            Notifications.show(context, Notifications.BATTLE, END + game.id, LobbyLists.endOfferText(offer, me), "${game.title ?: game.gameName}: tap to answer", game.id, silent)
+        /**
+         * [game] as the server tells it now: each offer of another player that [me] has to answer is remembered
+         * ([newEndOffer]) and, with [show], told once by a notification; a tap opens the game, where it is answered.
+         * [me]'s own request for edit mode is remembered too, to tell once that all have accepted it: the server pushes
+         * that only to a device without a connection.
+         */
+        fun tellOffers(context: Context, game: GameInfoDto, me: String, show: Boolean, silent: Boolean = false) {
+            val name = game.title ?: game.gameName
+            val toAnswer = LobbyLists.offersToAnswer(game, me)
+            for (edit in listOf(false, true)) {
+                val offer = toAnswer.find { it.edit == edit }
+                if (newEndOffer(context, game.id, offer?.expiresAt, edit) && offer != null && show) {
+                    Notifications.show(context, Notifications.BATTLE, prefixOf(edit) + game.id, LobbyLists.endOfferText(offer, me), "$name: tap to answer", game.id, silent)
+                }
+            }
+            val asking = game.editOffer?.by == me
+            if (flagChanged(context, ASKED + game.id, asking) && !asking && game.editAutoAccept && show) {
+                Notifications.show(context, Notifications.BATTLE, EDIT + game.id, "Edit mode is allowed now", name, game.id, silent)
+            }
+        }
 
         /** Remembers whether the user is [invited] to lobby game [gameId]; true if they are and this was not known yet. */
-        fun newInvitation(context: Context, gameId: String, invited: Boolean): Boolean = synchronized(LOCK) {
+        fun newInvitation(context: Context, gameId: String, invited: Boolean): Boolean = flagChanged(context, INVITE + gameId, invited) && invited
+
+        /** Remembers flag [key] as [on]; true if that is new. */
+        private fun flagChanged(context: Context, key: String, on: Boolean): Boolean = synchronized(LOCK) {
             val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             // logged out meanwhile: stop() cleared the prefs
-            if (AppSettings.tokens.tokens == null || prefs.contains(INVITE + gameId) == invited) return false
-            prefs.edit(commit = true) { if (invited) putBoolean(INVITE + gameId, true) else remove(INVITE + gameId) }
-            invited
+            if (AppSettings.tokens.tokens == null || prefs.contains(key) == on) return false
+            prefs.edit(commit = true) { if (on) putBoolean(key, true) else remove(key) }
+            true
         }
 
         /** Debug menu: one check now. */

@@ -261,9 +261,19 @@ class ServerApi(baseUrl: String, private val tokens: TokenStore, internal val cl
     fun offerEnd(id: String, draw: Boolean): GameInfoDto =
         authed(GameInfoDto.serializer()) { post("/games/$id/end-offer", EndOfferRequest.serializer(), EndOfferRequest(draw)) }
 
-    /** Accepts or declines the open offer to end game [id]; the player who made it takes it back with false. 409 without one. */
-    fun answerEndOffer(id: String, accept: Boolean): GameInfoDto =
-        authed(GameInfoDto.serializer()) { post("/games/$id/end-offer/answer", EndOfferAnswer.serializer(), EndOfferAnswer(accept)) }
+    /**
+     * Asks the other players of running game [id] to allow edit mode in it (v7): allowed for good once all have accepted, at
+     * once when nobody else is left. 409 while a request is open or after the user's last one was declined; 404 from a server without it.
+     */
+    fun offerEdit(id: String): GameInfoDto =
+        authed(GameInfoDto.serializer()) { Request.Builder().url(url("/games/$id/edit-offer")).post(ByteArray(0).toRequestBody()) }
+
+    /**
+     * Accepts or declines the open offer to end game [id], or with [edit] its request for edit mode; the player who made it
+     * takes it back with false. 409 without one.
+     */
+    fun answerEndOffer(id: String, accept: Boolean, edit: Boolean = false): GameInfoDto =
+        authed(GameInfoDto.serializer()) { post("/games/$id/${if (edit) "edit" else "end"}-offer/answer", EndOfferAnswer.serializer(), EndOfferAnswer(accept)) }
 
     fun friends(): List<FriendDto> = authed(ListSerializer(FriendDto.serializer())) { get("/friends") }
 

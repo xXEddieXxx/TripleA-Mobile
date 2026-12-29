@@ -308,20 +308,44 @@ internal fun OfferEndDialog(session: OnlineSession, draw: Boolean, alone: Boolea
     ) { accept -> if (accept) session.api.offerEnd(session.gameId, draw) else null }
 }
 
-/** Another player's [offer] to end the game: accept or decline; closing it leaves the offer open ([onDismiss]). */
+/** What the players of a game agree on with a request for edit mode (#118), for the same two dialogs. */
+private const val EDIT_OFFER_EFFECT = "In edit mode a player changes units, owners, resources and more by hand on their own move. The game allows it from then on"
+
+/**
+ * Asks the other players to allow edit mode in the game for good; they answer like an offer to end it ([OfferEndDialog]).
+ * [alone]: no other player is left to ask, so the server allows it at once (not in a rated game: its refusal shows).
+ */
+@Composable
+internal fun OfferEditDialog(session: OnlineSession, alone: Boolean, onDismiss: () -> kotlin.Unit, onDone: (GameInfoDto) -> kotlin.Unit) {
+    EndOfferDialog(
+        title = if (alone) "Allow edit mode?" else "Ask for edit mode?",
+        subtitle = EDIT_OFFER_EFFECT + if (alone) {
+            ": no other player is left to ask."
+        } else {
+            " once every other player has accepted. They have three days to answer; the game goes on meanwhile."
+        },
+        yes = if (alone) "Allow" else "Ask",
+        no = "Back",
+        onDismiss = onDismiss,
+        onDone = onDone,
+    ) { accept -> if (accept) session.api.offerEdit(session.gameId) else null }
+}
+
+/** Another player's [offer] to end the game or to allow edit mode: accept or decline; closing it leaves the offer open ([onDismiss]). */
 @Composable
 internal fun AnswerEndOfferDialog(session: OnlineSession, offer: EndOfferDto, me: String, onDismiss: () -> kotlin.Unit, onDone: (GameInfoDto) -> kotlin.Unit) {
     EndOfferDialog(
         title = LobbyLists.endOfferText(offer, me),
-        subtitle = endOfferEffect(offer.draw) + " once every other player has accepted." + if (me in offer.accepted) " You have accepted." else "",
+        subtitle = (if (offer.edit) EDIT_OFFER_EFFECT else endOfferEffect(offer.draw)) + " once every other player has accepted." +
+            if (me in offer.accepted) " You have accepted." else "",
         yes = "Accept",
         no = "Decline",
         onDismiss = onDismiss,
         onDone = onDone,
-    ) { accept -> session.api.answerEndOffer(session.gameId, accept) }
+    ) { accept -> session.api.answerEndOffer(session.gameId, accept, offer.edit) }
 }
 
-/** The two dialogs above: [send] runs off the main thread with the button's answer; null closes without a call, an error is shown. */
+/** The dialogs above: [send] runs off the main thread with the button's answer; null closes without a call, an error is shown. */
 @Composable
 private fun EndOfferDialog(
     title: String,
@@ -347,13 +371,14 @@ private fun EndOfferDialog(
         title = title,
         subtitle = subtitle,
         onDismiss = onDismiss,
-        status = error,
-        statusColor = MaterialTheme.colorScheme.error,
         buttons = {
             TextButton(enabled = !busy, onClick = { answer(false) }) { Text(no) }
             Button(enabled = !busy, onClick = { answer(true) }) { Text(yes) }
         },
-    ) {}
+    ) {
+        // in the text, not the status line beside the buttons: the server's reasons are longer than its two lines
+        error?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error) }
+    }
 }
 
 /** A teammate who has not answered for 72 hours: all of [name]'s seats move to me and [name] counts as resigned (the server's rule; errors are shown). */
